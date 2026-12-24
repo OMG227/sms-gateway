@@ -5,49 +5,47 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Pesan</title>
 <style>
-:root{color-scheme:light;--top:#efeff1;--bg:#f9f9fb;--fg:#1b1b1f;--soft:#e8e9ee;--me:#1b62d6;--mut:#5f6368;--fab:#d8e3fb;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--top:#0f1012;--bg:#1b1c1f;--fg:#e6e6ea;--soft:#2b2d31;--me:#3d6fd1;--mut:#a0a4aa;--fab:#2f4673}}
-:root[data-theme=dark]{color-scheme:dark;--top:#0f1012;--bg:#1b1c1f;--fg:#e6e6ea;--soft:#2b2d31;--me:#3d6fd1;--mut:#a0a4aa;--fab:#2f4673}
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--fg:#17202a;--soft:#e6eaef;--me:#00695c;--mut:#5d6773;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#12161a;--card:#1c2228;--fg:#e8ecf0;--soft:#2a323a;--me:#00796b;--mut:#9aa5b1}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#12161a;--card:#1c2228;--fg:#e8ecf0;--soft:#2a323a;--me:#00796b;--mut:#9aa5b1}
 *{box-sizing:border-box;margin:0}
-body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:520px;margin:auto}
+body{font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:520px;margin:auto}
 [hidden]{display:none!important}
-.hero{background:var(--top);text-align:center;font-size:30px;padding:48px 0 24px}
-header{display:flex;gap:10px;align-items:center;padding:14px;position:sticky;top:env(safe-area-inset-top,0);background:var(--top)}
-header b{flex:1;font-size:20px}
-input,select,button{font:inherit;color:inherit;border:0;border-radius:22px;padding:11px 15px;background:var(--soft)}
+input,select,button,textarea{font:inherit;color:inherit;border:0;border-radius:12px;padding:11px 14px;background:var(--soft)}
 button{cursor:pointer}
-#q{width:calc(100% - 24px);margin:10px 12px;display:block}
-#list{padding-bottom:90px}
-#dash{display:flex;flex-wrap:wrap;gap:8px;padding:12px}
-#dash p{width:100%;font-weight:700}
-#dash button{flex:1 0 28%;text-align:center;font-size:13px}
+:focus-visible{outline:2px solid var(--me);outline-offset:2px}
+header{display:flex;gap:8px;align-items:center;padding:10px 12px;position:sticky;top:env(safe-area-inset-top,0);background:var(--me);color:#fff;z-index:2}
+header b{flex:1;min-width:0;font-size:19px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+header button,header select{background:#ffffff26;color:#fff;padding:8px 11px}
+header option{color:#000}
+#q{width:calc(100% - 24px);margin:12px 12px 0;display:block;background:var(--card)}
+#list{padding:12px 12px 100px;display:flex;flex-direction:column;gap:8px}
+#list:empty::after{content:"Belum ada pesan";text-align:center;color:var(--mut);padding:40px 0}
+#dash{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px}
+#dash p{grid-column:1/-1;font-weight:700}
+#dash button{color:#fff;font-size:13px}
 #dash button b{display:block;font-size:22px}
 #dash button.aktif{outline:3px solid var(--fg)}
-#dash button{color:#fff;background:#546e7a}
-.hero,header{background:linear-gradient(120deg,#6a1b9a,#1565c0);color:#fff}
-header button,header select{background:#ffffff30;color:#fff}
-header option{color:#000}
 #laci{position:fixed;inset:0;background:#0007;z-index:5}
-#laci nav{margin-left:auto;width:75%;max-width:300px;height:100%;background:var(--bg);padding:calc(16px + env(safe-area-inset-top,0px)) 12px;display:flex;flex-direction:column;gap:8px}
+#laci nav{margin-left:auto;width:75%;max-width:300px;height:100%;background:var(--card);padding:calc(16px + env(safe-area-inset-top,0px)) 12px;display:flex;flex-direction:column;gap:8px}
 #laci button{text-align:left}
 #form{display:flex;flex-direction:column;gap:10px;padding:14px}
-#form textarea{font:inherit;color:inherit;background:var(--soft);border:0;border-radius:16px;padding:12px}
-.tag{display:inline-block;font-size:11px;font-weight:700;color:#fff;border-radius:8px;padding:2px 8px;margin-top:4px}
-.row{display:flex;gap:12px;padding:14px 16px;align-items:center;width:100%;text-align:left;background:none;border-radius:0}
-.av{width:44px;height:44px;border-radius:50%;background:var(--me);color:#fff;display:grid;place-items:center;flex:none}
-.mid{flex:1;min-width:0}
+.tag{display:inline-block;font-size:11px;font-weight:700;color:#fff;border-radius:6px;padding:1px 7px;margin-top:5px}
+.row{display:flex;gap:12px;padding:12px;align-items:flex-start;width:100%;text-align:left;background:var(--card);border-radius:14px}
+.av{width:42px;height:42px;border-radius:50%;background:var(--me);color:#fff;display:grid;place-items:center;flex:none}
+.mid{flex:1;min-width:0;overflow-wrap:anywhere}
 .mid p{color:var(--mut);font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.end{text-align:right;font-size:12px;color:var(--mut)}
+.end{text-align:right;font-size:12px;color:var(--mut);flex:none}
 .un p,.un .end{color:var(--fg);font-weight:700}
 .badge{display:inline-block;margin-top:6px;min-width:20px;padding:1px 6px;border-radius:10px;background:var(--me);color:#fff;text-align:center}
 #msgs{display:flex;flex-direction:column;gap:8px;padding:12px 12px 90px}
-.b{max-width:80%;padding:10px 14px;border-radius:18px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
+.b{max-width:85%;padding:10px 14px;border-radius:16px;background:var(--card);white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
 .b.me{align-self:flex-end;background:var(--me);color:#fff}
-.b small{display:block;opacity:.7;font-size:11px}
+.b small{display:block;opacity:.7;font-size:11px;margin-top:4px}
 footer{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:auto;display:flex;gap:8px;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg)}
 #text{flex:1;min-width:0}
 .pri{background:var(--me);color:#fff}
-#new{position:fixed;right:max(20px,calc(50% - 240px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:60px;height:60px;font-size:28px;background:var(--fab);box-shadow:0 3px 10px #0004}
+#new{position:fixed;right:max(20px,calc(50% - 240px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:58px;height:58px;border-radius:18px;font-size:26px;background:var(--me);color:#fff;box-shadow:0 3px 10px #0004}
 </style>
 </head>
 <body>
@@ -56,14 +54,13 @@ footer{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:auto;displa
   <button class="pri">Masuk</button><p id="err" role="alert"></p>
 </form>
 <main id="app" hidden>
-<div class="hero" id="hero">Pesan</div>
 <header>
-  <button id="back" aria-label="Kembali" hidden>‹</button>
-  <b id="title"></b>
+    <b id="title"></b>
   <button id="find" aria-label="Cari">🔍</button>
   <button id="mode" aria-label="Ganti mode">◐</button>
   <select aria-label="Pilih SIM" id="sim"><option value="1">SIM 1</option><option value="2">SIM 2</option></select>
   <button id="titik" aria-label="Menu">⋮</button>
+  <button id="back" hidden>✕ Tutup</button>
 </header>
 <input id="q" type="search" placeholder="Cari nomor atau isi pesan" hidden>
 <div id="laci" hidden><nav id="menu"></nav></div>
@@ -91,7 +88,7 @@ const ambil=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{retu
 const seen=ambil('seen',{});
 async function api(path,data){
   const r=await fetch(path,{method:'POST',body:new URLSearchParams({...data,token})});
-  const j=await r.json(); if(!r.ok) throw Error(j.error||'Gagal'); return j;
+  const j=await r.json(); if(r.status===401&&!$('app').hidden) location.reload(); if(!r.ok) throw Error(j.error||'Gagal'); return j;
 }
 let lama=null, suara;
 const kunciPesan=m=>[m.from,m.text,m.time,m.status].join('|');
@@ -143,7 +140,7 @@ const daftar={pesan:'💬 Pesan',dash:'📊 Dashboard',satu:'✉️ Kirim satuan
 function atur(){
   const form=['satu','massal','jadwal'].includes(view);
   $('form').hidden=!form; $('dash').hidden=view!=='dash';
-  if(view!=='pesan'){$('list').hidden=$('new').hidden=$('hero').hidden=$('find').hidden=$('q').hidden=true;$('title').textContent=daftar[view]}
+  if(view!=='pesan'){$('list').hidden=$('new').hidden=$('find').hidden=$('q').hidden=true;$('title').textContent=daftar[view]}
   $('nomor').placeholder=view==='massal'?'Banyak nomor, satu per baris (maks. 50)':'Nomor tujuan';
   $('waktu').hidden=$('antre').hidden=view!=='jadwal';
   $('kirim').textContent=view==='jadwal'?'Jadwalkan':'Kirim';
@@ -152,11 +149,11 @@ function atur(){
 function draw(){gambar();atur()}
 function gambar(){
   const all=[...msgs].sort((a,b)=>a.time-b.time);
-  $('list').hidden=!!open; $('chat').hidden=!open; $('back').hidden=!open;
-  $('new').hidden=$('hero').hidden=$('find').hidden=!!open;
+  $('list').hidden=!!open; $('chat').hidden=!open; $('back').hidden=!open&&view==='pesan';
+  $('new').hidden=$('find').hidden=!!open;
   if(open) $('q').hidden=true;
   $('dash').hidden=!!open; dashboard();
-  $('title').textContent=open;
+  $('title').textContent=open||'Pesan';
   if(open){
     all.forEach(m=>{if(m.from===open)m.unread=false});
     seen[open]=Date.now();simpan('seen',seen);
@@ -180,7 +177,7 @@ function gambar(){
     return row;
   }));
 }
-$('back').onclick=()=>{open='';draw()};
+$('back').onclick=()=>{open='';view='pesan';draw();scrollTo(0,0)};
 $('find').onclick=()=>{$('q').hidden=!$('q').hidden;$('q').value='';draw();$('q').focus()};
 $('q').oninput=draw;
 $('new').onclick=()=>{view='satu';draw()};

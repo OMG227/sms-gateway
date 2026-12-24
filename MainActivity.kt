@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
                 val service = Intent(this, GatewayService::class.java)
                 when (c.method) {
                     "info" -> r.success(mapOf("token" to Sms.token(this), "sim" to Sms.sim(this), "running" to GatewayService.running))
+                    "newToken" -> { Sms.newToken(this); r.success("Token diganti. Login ulang di web") }
                     "sims" -> r.success(Sms.sims(this))
                     "inbox" -> r.success(Sms.inbox(this, 20))
                     "setSim" -> { Sms.setSim(this, c.arguments as Int); r.success(null) }

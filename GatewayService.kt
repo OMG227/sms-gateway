@@ -27,6 +27,11 @@ object Sms {
         return t
     }
 
+    fun newToken(c: Context): String {
+        prefs(c).edit().remove("token").apply()
+        return token(c)
+    }
+
     fun sim(c: Context) = prefs(c).getInt("sim", 1)
     fun setSim(c: Context, slot: Int) = prefs(c).edit().putInt("sim", slot).apply()
 

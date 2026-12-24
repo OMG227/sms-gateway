@@ -111,6 +111,11 @@ class _HomeState extends State<Home> {
             onPressed: () => copy(token)),
         const SizedBox(height: 8),
         OutlinedButton.icon(
+            icon: const Icon(Icons.refresh),
+            label: const Text('Ganti token'),
+            onPressed: () => call('newToken')),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
             icon: const Icon(Icons.link),
             label: const Text('Salin alamat web'),
             onPressed: () =>
