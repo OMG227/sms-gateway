@@ -107,14 +107,14 @@ class _HomeState extends State<Home> {
         const SizedBox(height: 16),
         FilledButton.icon(
             icon: const Icon(Icons.copy),
-            label: const Text('Salin token'),
+            label: Text('Salin token: $token'),
             onPressed: () => copy(token)),
         const SizedBox(height: 8),
         OutlinedButton.icon(
             icon: const Icon(Icons.link),
-            label: const Text('Salin link cek inbox'),
+            label: const Text('Salin alamat web'),
             onPressed: () =>
-                copy('http://127.0.0.1:8080/inbox?token=$token')),
+                copy('http://127.0.0.1:8080')),
       ];
 
   List<Widget> compose() => [

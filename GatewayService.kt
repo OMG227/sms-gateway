@@ -12,14 +12,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.net.*
-import java.util.UUID
+import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 object Sms {
     private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
 
-    fun token(c: Context): String = prefs(c).getString("token", null)
-        ?: UUID.randomUUID().toString().replace("-", "").also { prefs(c).edit().putString("token", it).apply() }
+    fun token(c: Context): String {
+        prefs(c).getString("token", null)?.let { if (it.length == 6) return it }
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val r = SecureRandom()
+        val t = (1..6).map { chars[r.nextInt(chars.length)] }.joinToString("")
+        prefs(c).edit().putString("token", t).apply()
+        return t
+    }
 
     fun sim(c: Context) = prefs(c).getInt("sim", 1)
     fun setSim(c: Context, slot: Int) = prefs(c).edit().putInt("sim", slot).apply()
@@ -40,13 +46,18 @@ object Sms {
         m.sendMultipartTextMessage(to, null, m.divideMessage(text), null, null)
     }
 
-    fun inbox(c: Context, limit: Int): List<Map<String, Any>> {
+    fun inbox(c: Context, limit: Int) = read(c, "content://sms/inbox", limit)
+
+    // type 1 = masuk, 2 = terkirim
+    fun history(c: Context, limit: Int) = read(c, "content://sms", limit, "type IN (1,2)")
+
+    private fun read(c: Context, uri: String, limit: Int, where: String? = null): List<Map<String, Any>> {
         val out = mutableListOf<Map<String, Any>>()
         val slots = subs(c).associate { it.subscriptionId to it.simSlotIndex + 1 }
-        c.contentResolver.query(Uri.parse("content://sms/inbox"), null, null, null, "date DESC")?.use {
+        c.contentResolver.query(Uri.parse(uri), null, where, null, "date DESC")?.use {
             while (out.size < limit && it.moveToNext()) {
                 fun s(n: String) = it.getColumnIndex(n).let { i -> if (i < 0) "" else it.getString(i) ?: "" }
-                out.add(mapOf("from" to s("address"), "text" to s("body"), "time" to s("date"),
+                out.add(mapOf("from" to s("address"), "text" to s("body"), "time" to s("date"), "me" to (s("type") == "2"),
                     "sim" to (slots[s("sub_id").toIntOrNull()] ?: 0)))
             }
         }
@@ -57,6 +68,8 @@ object Sms {
 class GatewayService : Service() {
     companion object { var running = false }
     private var server: ServerSocket? = null
+    private var fails = 0
+    private var lockedUntil = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -119,11 +132,26 @@ class GatewayService : Service() {
         val q = (parts[1].substringAfter("?", "") + "&" + String(body, 0, read)).split("&")
             .filter { it.contains("=") }
             .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+        fun reply(code: Int, type: String, out: ByteArray) = sock.getOutputStream().run {
+            write("HTTP/1.1 $code OK\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            write(out)
+            flush()
+        }
+        if (parts[0] == "GET" && (path == "/" || path == "/index.html")) {
+            reply(200, "text/html", assets.open("index.html").use { it.readBytes() })
+            return
+        }
         var code = 200
         val res = JSONObject()
         try {
-            if (q["token"] != Sms.token(this)) { code = 401; res.put("error", "token salah") }
-            else when (path) {
+            val now = System.currentTimeMillis()
+            if (now < lockedUntil) { code = 429; res.put("error", "Terlalu banyak percobaan, tunggu 1 menit") }
+            else if (q["token"] != Sms.token(this)) {
+                if (++fails >= 5) { fails = 0; lockedUntil = now + 60_000 }
+                code = 401; res.put("error", "token salah")
+            }
+            else when (path.also { fails = 0 }) {
+                "/history" -> res.put("messages", JSONArray(Sms.history(this, q["limit"]?.toInt() ?: 500).map { JSONObject(it) }))
                 "/sims" -> res.put("sims", JSONArray(Sms.sims(this).map { JSONObject(it) }))
                 "/inbox" -> res.put("inbox", JSONArray(Sms.inbox(this, q["limit"]?.toInt() ?: 20).map { JSONObject(it) }))
                 "/send" -> {
@@ -133,11 +161,6 @@ class GatewayService : Service() {
                 else -> { code = 404; res.put("error", "tidak ada") }
             }
         } catch (e: Exception) { code = 400; res.put("error", e.message) }
-        val out = res.toString().toByteArray()
-        sock.getOutputStream().apply {
-            write("HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray())
-            write(out)
-            flush()
-        }
+        reply(code, "application/json", res.toString().toByteArray())
     }
 }
