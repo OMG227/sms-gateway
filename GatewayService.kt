@@ -84,10 +84,10 @@ class GatewayService : Service() {
         running = true
         if (server == null) {
             try {
-                val s = ServerSocket(8080, 10, InetAddress.getByName("127.0.0.1"))
+                val s = ServerSocket(8080, 10, InetAddress.getByName("0.0.0.0"))
                 server = s
                 thread {
-                    while (!s.isClosed) try { s.accept().use { handle(it) } } catch (_: Exception) {}
+                    while (!s.isClosed) try { s.accept().use { if (it.inetAddress.isSiteLocalAddress || it.inetAddress.isLoopbackAddress) handle(it) } } catch (_: Exception) {}
                 }
             } catch (_: Exception) { running = false; stopSelf() }
         }
