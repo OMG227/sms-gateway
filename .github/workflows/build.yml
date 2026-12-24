@@ -1,0 +1,23 @@
+name: build-apk
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable, flutter-version: '3.32.8'}
+      - run: flutter create --platforms=android --org com.gw --project-name sms_gateway .
+      - run: |
+          K=android/app/src/main/kotlin/com/gw/sms_gateway
+          cp main.dart lib/main.dart
+          cp AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp MainActivity.kt GatewayService.kt $K/
+      - run: flutter build apk --release
+      - run: gh release create build-${{ github.run_number }} build/app/outputs/flutter-apk/app-release.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
