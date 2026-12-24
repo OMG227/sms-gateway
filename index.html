@@ -93,9 +93,24 @@ async function api(path,data){
   const r=await fetch(path,{method:'POST',body:new URLSearchParams({...data,token})});
   const j=await r.json(); if(!r.ok) throw Error(j.error||'Gagal'); return j;
 }
+let lama=null, suara;
+const kunciPesan=m=>[m.from,m.text,m.time,m.status].join('|');
+function beri(teks){
+  const t=el('button','pri',teks);
+  t.style.cssText='position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:9;text-align:left';
+  t.onclick=()=>t.remove(); document.body.append(t); setTimeout(()=>t.remove(),7000);
+  try{navigator.vibrate?.(200);const o=suara.createOscillator();o.connect(suara.destination);o.start();o.stop(suara.currentTime+.15)}catch{}
+}
+function cek(){
+  if(lama) msgs.filter(m=>!lama.has(kunciPesan(m))).slice(0,3).forEach(m=>{
+    if(!m.me) beri('📩 '+m.from+': '+m.text.slice(0,80));
+    else if(m.status==='gagal') beri('❌ Gagal kirim ke '+m.from);
+  });
+  lama=new Set(msgs.map(kunciPesan));
+}
 async function load(){
   msgs=(await api('/history',{limit:500})).messages.map(m=>({...m,time:+m.time,unread:!m.me&&+m.time>(seen[m.from]||0)}));
-  draw();
+  cek();draw();
 }
 const tipe={
   '🚨 Penipuan':['#c62828',/menang|hadiah|biaya admin|transfer|klik link/i],
@@ -147,7 +162,7 @@ function gambar(){
     seen[open]=Date.now();simpan('seen',seen);
     $('msgs').replaceChildren(...all.filter(m=>m.from===open).map(m=>{
       const b=el('div','b'+(m.me?' me':''),m.text);
-      b.append(el('small','',clock(m.time)+', SIM '+m.sim));return b;
+      b.append(el('small','',clock(m.time)+', SIM '+m.sim+({terkirim:' · ✅ Terkirim',gagal:' · ❌ Gagal',mengirim:' · ⏳ Mengirim'}[m.status]||'')));return b;
     }));return;
   }
   const q=$('q').value.toLowerCase();
@@ -217,6 +232,7 @@ $('send').onclick=async()=>{
 };
 $('login').onsubmit=async e=>{
   e.preventDefault(); token=$('code').value.toUpperCase();
+  try{suara=new AudioContext()}catch{}
   try{await load();$('login').hidden=true;$('app').hidden=false;setInterval(()=>load().catch(()=>{}),5000)}
   catch(x){token='';$('err').textContent=x.message}
 };

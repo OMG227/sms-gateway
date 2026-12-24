@@ -48,8 +48,8 @@ object Sms {
 
     fun inbox(c: Context, limit: Int) = read(c, "content://sms/inbox", limit)
 
-    // type 1 = masuk, 2 = terkirim
-    fun history(c: Context, limit: Int) = read(c, "content://sms", limit, "type IN (1,2)")
+    // type 1 = masuk, 2 = terkirim, 4/6 = antre, 5 = gagal
+    fun history(c: Context, limit: Int) = read(c, "content://sms", limit, "type IN (1,2,4,5,6)")
 
     private fun read(c: Context, uri: String, limit: Int, where: String? = null): List<Map<String, Any>> {
         val out = mutableListOf<Map<String, Any>>()
@@ -57,7 +57,8 @@ object Sms {
         c.contentResolver.query(Uri.parse(uri), null, where, null, "date DESC")?.use {
             while (out.size < limit && it.moveToNext()) {
                 fun s(n: String) = it.getColumnIndex(n).let { i -> if (i < 0) "" else it.getString(i) ?: "" }
-                out.add(mapOf("from" to s("address"), "text" to s("body"), "time" to s("date"), "me" to (s("type") == "2"),
+                out.add(mapOf("from" to s("address"), "text" to s("body"), "time" to s("date"), "me" to (s("type").let { t -> t.isNotEmpty() && t != "1" }),
+                    "status" to when (s("type")) { "2" -> "terkirim"; "5" -> "gagal"; "4", "6" -> "mengirim"; else -> "" },
                     "sim" to (slots[s("sub_id").toIntOrNull()] ?: 0)))
             }
         }
