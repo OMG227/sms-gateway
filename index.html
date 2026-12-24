@@ -46,6 +46,30 @@ footer{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:auto;displa
 #text{flex:1;min-width:0}
 .pri{background:var(--me);color:#fff}
 #new{position:fixed;right:max(20px,calc(50% - 240px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:58px;height:58px;border-radius:18px;font-size:26px;background:var(--me);color:#fff;box-shadow:0 3px 10px #0004}
+@media (min-width:800px){
+body{max-width:960px}
+#app{padding-left:240px;min-height:100vh}
+#titik{display:none}
+#laci,#laci[hidden]{display:block!important;position:fixed;top:0;bottom:0;left:max(0px,calc(50% - 480px));right:auto;width:240px;background:var(--card);border-right:1px solid var(--soft)}
+#laci nav{width:100%;max-width:none;margin:0}
+#dash{grid-template-columns:repeat(5,1fr)}
+#q{width:calc(100% - 24px)}
+footer{left:calc(max(0px,50% - 480px) + 240px);right:max(0px,calc(50% - 480px));max-width:none;margin:0}
+#new{right:max(20px,calc(50% - 460px))}
+.b{max-width:70%}
+}
+@media (min-width:700px){
+body{max-width:980px}
+#app{margin-left:220px;min-height:100vh}
+#laci,#laci[hidden]{display:block!important;position:fixed;top:0;bottom:0;left:max(0px,calc(50% - 490px));right:auto;width:220px;background:none}
+#laci nav{width:100%;max-width:none;border-right:1px solid var(--soft)}
+#titik{display:none}
+#login{max-width:380px;margin:auto}
+#dash{grid-template-columns:repeat(5,1fr)}
+.b{max-width:70%}
+footer{left:calc(max(0px,50% - 490px) + 220px);right:max(0px,calc(50% - 490px));max-width:none;margin:0}
+#new{right:max(20px,calc(50% - 470px))}
+}
 </style>
 </head>
 <body>
