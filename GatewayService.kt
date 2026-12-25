@@ -13,7 +13,35 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.net.*
 import java.security.SecureRandom
-import kotlin.concurrent.thread
+
+// Mencatat crash apa pun (dari thread mana pun) ke file internal aplikasi, supaya bisa
+// dilihat lewat browser di HP yang sama tanpa perlu PC/adb. Lihat endpoint /crashlog.
+object Crash {
+    private fun file(c: Context) = java.io.File(c.filesDir, "crash.txt")
+    @Volatile private var terpasang = false
+
+    fun install(c: Context) {
+        if (terpasang) return
+        terpasang = true
+        val app = c.applicationContext
+        val lama = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                val waktu = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                file(app).writeText("$waktu\nThread: ${t.name}\n\n$sw")
+            } catch (_: Throwable) {}
+            lama?.uncaughtException(t, e)
+        }
+    }
+
+    fun baca(c: Context): String = try {
+        if (file(c).exists()) file(c).readText() else "Belum ada catatan crash tersimpan."
+    } catch (e: Throwable) { "Gagal baca log: ${e.message}" }
+
+    fun hapus(c: Context) { try { file(c).delete() } catch (_: Throwable) {} }
+}
 
 object Sms {
     private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
@@ -85,6 +113,7 @@ class GatewayService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        Crash.install(applicationContext)
         try {
             if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(NotificationChannel("gw", "Gateway", NotificationManager.IMPORTANCE_LOW))
@@ -127,9 +156,9 @@ class GatewayService : Service() {
                 Bot.start(applicationContext)
                 val s = ServerSocket(8080, 10, InetAddress.getByName("0.0.0.0"))
                 server = s
-                thread {
+                Thread(null, {
                     while (!s.isClosed) try { s.accept().use { if (it.inetAddress.isSiteLocalAddress || it.inetAddress.isLoopbackAddress) handle(it) } } catch (_: Throwable) {}
-                }
+                }, "gw-http", 128 * 1024L).apply { isDaemon = true; start() }
             } catch (_: Throwable) { running = false; stopSelf() }
         }
         return START_STICKY
@@ -199,6 +228,8 @@ class GatewayService : Service() {
             else when (path.also { fails = 0 }) {
                 "/history" -> res.put("messages", JSONArray(Sms.history(this, q["limit"]?.toInt() ?: 500).map { JSONObject(it) }))
                 "/sims" -> res.put("sims", JSONArray(Sms.sims(this).map { JSONObject(it) }))
+                "/crashlog" -> res.put("log", Crash.baca(this))
+                "/crashlog/hapus" -> { Crash.hapus(this); res.put("status", "terhapus") }
                 "/inbox" -> res.put("inbox", JSONArray(Sms.inbox(this, q["limit"]?.toInt() ?: 20).map { JSONObject(it) }))
                 "/send" -> {
                     Sms.send(this, q["to"] ?: "", q["text"] ?: "", q["sim"]?.toInt() ?: Sms.sim(this))
@@ -228,6 +259,12 @@ object Bot {
 
     fun stop() { gen++ }
 
+    // thread hemat RAM: stack 128KB (bukan default ~1MB), ditandai daemon
+    // supaya nggak menahan proses hidup kalau servicenya sudah berhenti
+    private fun liteThread(name: String, block: () -> Unit) {
+        Thread(null, block, name, 128 * 1024L).apply { isDaemon = true; start() }
+    }
+
     fun start(c: Context) { try { startInner(c) } catch (_: Throwable) {} }
 
     // kalau salah satu thread() di bawah gagal dibuat (mis. OutOfMemoryError di HP RAM kecil),
@@ -235,7 +272,7 @@ object Bot {
     private fun startInner(c: Context) {
         val g = ++gen
         // perintah dan tombol
-        thread {
+        liteThread("gw-poll") {
             while (g == gen) try {
                 if (token(c).isEmpty()) { Thread.sleep(3000); continue }
                 val r = api(c, "getUpdates", JSONObject().put("offset", prefs(c).getLong("offset", 0)).put("timeout", 20))
@@ -249,37 +286,35 @@ object Bot {
                 }
             } catch (_: Throwable) { Thread.sleep(5000) }
         }
-        // laporan harian jam 23:59
-        thread {
+        // gabungan: cek SMS baru, cek WiFi putus, dan laporan harian — dulu 3 thread terpisah,
+        // sekarang 1 thread saja (tick tiap 4 detik) supaya lebih hemat RAM di HP lama
+        liteThread("gw-tick") {
             var lapor = ""
-            while (g == gen) try {
-                Thread.sleep(30000)
-                val now = java.util.Calendar.getInstance()
-                val hhmm = "%02d:%02d".format(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
-                val tgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(now.time)
-                if (hhmm == "23:59" && lapor != tgl) { lapor = tgl; laporanHarian(c) }
-            } catch (_: Throwable) {}
-        }
-        // peringatan WiFi terputus
-        thread {
-            var sebelumnya = ssid(c)
-            while (g == gen) try {
-                Thread.sleep(20000)
-                val now = ssid(c)
-                if (sebelumnya != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
-                sebelumnya = now
-            } catch (_: Throwable) {}
-        }
-        // live SMS
-        thread {
-            var last = System.currentTimeMillis()
+            var sebelumnyaSsid = ssid(c)
+            var lastSms = System.currentTimeMillis()
+            var tick = 0
             while (g == gen) try {
                 Thread.sleep(4000)
-                val baru = Sms.inbox(c, 10).filter { (it["time"] as String).toLong() > last }.reversed()
+                tick++
+                // SMS baru: tiap tick (~4 detik)
+                val baru = Sms.inbox(c, 10).filter { (it["time"] as String).toLong() > lastSms }.reversed()
                 for (m in baru) {
                     if (prefs(c).getBoolean("autosim", false)) (m["sim"] as? Int)?.takeIf { it > 0 }?.let { Sms.setSim(c, it) }
                     if (prefs(c).getBoolean("live", false)) kirimPesan(c, "SMS BARU", m)
-                    last = (m["time"] as String).toLong()
+                    lastSms = (m["time"] as String).toLong()
+                }
+                // WiFi terputus: tiap ~20 detik
+                if (tick % 5 == 0) {
+                    val now = ssid(c)
+                    if (sebelumnyaSsid != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
+                    sebelumnyaSsid = now
+                }
+                // laporan harian jam 23:59: cek tiap ~32 detik
+                if (tick % 8 == 0) {
+                    val now = java.util.Calendar.getInstance()
+                    val hhmm = "%02d:%02d".format(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
+                    val tgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(now.time)
+                    if (hhmm == "23:59" && lapor != tgl) { lapor = tgl; laporanHarian(c) }
                 }
             } catch (_: Throwable) {}
         }
@@ -382,7 +417,7 @@ object Bot {
 
     // cek status kirim beberapa detik setelah bot mengirim SMS
     private fun laporStatusKirim(c: Context, nomor: String, waktuKirim: Long) {
-        thread {
+        liteThread("gw-status") {
             Thread.sleep(10000)
             val m = Sms.history(c, 30).firstOrNull { it["me"] == true && (it["time"] as String).toLong() >= waktuKirim && normNomor(it["from"] as String) == normNomor(nomor) }
             say(c, "Status kirim ke ${samar(nomor)}: " + when (m?.get("status")) {

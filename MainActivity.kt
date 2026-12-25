@@ -10,6 +10,11 @@ import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        Crash.install(this)
+        super.onCreate(savedInstanceState)
+    }
+
     private fun allowed(): Boolean {
         if (Build.VERSION.SDK_INT < 23) return true
         val need = mutableListOf(SEND_SMS, READ_SMS, READ_PHONE_STATE)
@@ -53,8 +58,8 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> r.notImplemented()
                 }
-            } catch (e: Exception) {
-                r.error("gw", e.message, null)
+            } catch (e: Throwable) {
+                r.error("gw", e.message ?: e.javaClass.simpleName, null)
             }
         }
     }
