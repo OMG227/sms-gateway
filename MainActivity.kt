@@ -33,9 +33,20 @@ class MainActivity : FlutterActivity() {
                     "sims" -> r.success(Sms.sims(this))
                     "inbox" -> r.success(Sms.inbox(this, 20))
                     "setSim" -> { Sms.setSim(this, c.arguments as Int); r.success(null) }
-                    "start" -> if (allowed()) { if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service); GatewayService.running = true; r.success(null) }
-                        else r.success("Beri izin dulu, lalu nyalakan lagi")
-                    "stop" -> { stopService(service); GatewayService.running = false; r.success(null) }
+                    "start" -> if (allowed()) {
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+                        GatewayService.running = true
+                        getSharedPreferences("gw", MODE_PRIVATE).edit().putBoolean("want_running", true).apply()
+                        GatewayReceiver.schedule(this)
+                        r.success(null)
+                    } else r.success("Beri izin dulu, lalu nyalakan lagi")
+                    "stop" -> {
+                        stopService(service)
+                        GatewayService.running = false
+                        getSharedPreferences("gw", MODE_PRIVATE).edit().putBoolean("want_running", false).apply()
+                        GatewayReceiver.cancel(this)
+                        r.success(null)
+                    }
                     "send" -> {
                         Sms.send(this, c.argument<String>("to")!!, c.argument<String>("text")!!, Sms.sim(this))
                         r.success("Masuk antrean kirim")

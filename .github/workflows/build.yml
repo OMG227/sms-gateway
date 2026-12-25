@@ -18,7 +18,7 @@ jobs:
           mkdir -p android/app/src/main/assets
           cp index.html android/app/src/main/assets/
           cp AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          cp MainActivity.kt GatewayService.kt $K/
+          cp MainActivity.kt GatewayService.kt GatewayReceiver.kt $K/
       - run: flutter build apk --release
       - run: gh release create build-${{ github.run_number }} build/app/outputs/flutter-apk/app-release.apk
         env:

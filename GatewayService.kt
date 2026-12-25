@@ -35,8 +35,11 @@ object Sms {
     fun sim(c: Context) = prefs(c).getInt("sim", 1)
     fun setSim(c: Context, slot: Int) = prefs(c).edit().putInt("sim", slot).apply()
 
-    private fun subs(c: Context) =
+    // dibungkus Throwable: di HP/Android lama metode ini bisa melempar Error (bukan Exception)
+    // dan sebelumnya bikin seluruh aplikasi crash ("telah berhenti")
+    private fun subs(c: Context) = try {
         SubscriptionManager.from(c).activeSubscriptionInfoList ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
 
     fun sims(c: Context) = subs(c).map { mapOf("slot" to it.simSlotIndex + 1, "name" to it.carrierName.toString()) }
 
@@ -82,16 +85,26 @@ class GatewayService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
-        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("gw", "Gateway", NotificationManager.IMPORTANCE_LOW))
-        @Suppress("DEPRECATION")
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "gw") else Notification.Builder(this)
-        val n = b.setContentTitle("SMS Gateway aktif")
-            .setContentText("127.0.0.1:8080").setSmallIcon(android.R.drawable.sym_action_email).build()
-        startForeground(1, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel("gw", "Gateway", NotificationManager.IMPORTANCE_LOW))
+            @Suppress("DEPRECATION")
+            val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "gw") else Notification.Builder(this)
+            val n = b.setContentTitle("SMS Gateway aktif")
+                .setContentText("127.0.0.1:8080").setSmallIcon(android.R.drawable.sym_action_email).build()
+            startForeground(1, n)
+        } catch (_: Throwable) {
+            // kalau startForeground gagal (dibatasi OEM/OS), tetap lanjut sebagai service biasa
+            // daripada crash seluruh aplikasi
+        }
         running = true
-        if (wake == null) wake = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
-            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "gw:bot").apply { acquire() }
+        try {
+            if (wake == null) wake = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "gw:bot").apply { acquire() }
+        } catch (_: Throwable) {}
+        // pastikan watchdog tetap terjadwal, juga kalau service ini dinyalakan ulang
+        // oleh sistem sendiri (START_STICKY) bukan lewat tombol di aplikasi
+        GatewayReceiver.schedule(applicationContext)
         if (batReceiver == null) {
             batReceiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(ctx: Context, i: Intent) {
@@ -111,9 +124,9 @@ class GatewayService : Service() {
                 val s = ServerSocket(8080, 10, InetAddress.getByName("0.0.0.0"))
                 server = s
                 thread {
-                    while (!s.isClosed) try { s.accept().use { if (it.inetAddress.isSiteLocalAddress || it.inetAddress.isLoopbackAddress) handle(it) } } catch (_: Exception) {}
+                    while (!s.isClosed) try { s.accept().use { if (it.inetAddress.isSiteLocalAddress || it.inetAddress.isLoopbackAddress) handle(it) } } catch (_: Throwable) {}
                 }
-            } catch (_: Exception) { running = false; stopSelf() }
+            } catch (_: Throwable) { running = false; stopSelf() }
         }
         return START_STICKY
     }
@@ -121,7 +134,7 @@ class GatewayService : Service() {
     override fun onDestroy() {
         running = false
         Bot.stop()
-        batReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        batReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
         batReceiver = null
         wake?.release()
         wake = null
@@ -189,7 +202,7 @@ class GatewayService : Service() {
                 }
                 else -> { code = 404; res.put("error", "tidak ada") }
             }
-        } catch (e: Exception) { code = 400; res.put("error", e.message) }
+        } catch (e: Throwable) { code = 400; res.put("error", e.message ?: e.javaClass.simpleName) }
         reply(code, "application/json", res.toString().toByteArray())
     }
 }
@@ -224,9 +237,9 @@ object Bot {
                     val u = a.getJSONObject(i)
                     // simpan offset lebih dulu agar SMS tidak terkirim dua kali
                     prefs(c).edit().putLong("offset", u.getLong("update_id") + 1).commit()
-                    try { handle(c, u) } catch (e: Exception) { say(c, "Gagal: ${e.message}") }
+                    try { handle(c, u) } catch (e: Throwable) { say(c, "Gagal: ${e.message ?: e.javaClass.simpleName}") }
                 }
-            } catch (_: Exception) { Thread.sleep(5000) }
+            } catch (_: Throwable) { Thread.sleep(5000) }
         }
         // laporan harian jam 23:59
         thread {
@@ -237,7 +250,7 @@ object Bot {
                 val hhmm = "%02d:%02d".format(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
                 val tgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(now.time)
                 if (hhmm == "23:59" && lapor != tgl) { lapor = tgl; laporanHarian(c) }
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
         // peringatan WiFi terputus
         thread {
@@ -247,7 +260,7 @@ object Bot {
                 val now = ssid(c)
                 if (sebelumnya != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
                 sebelumnya = now
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
         // live SMS
         thread {
@@ -260,7 +273,7 @@ object Bot {
                     if (prefs(c).getBoolean("live", false)) kirimPesan(c, "SMS BARU", m)
                     last = (m["time"] as String).toLong()
                 }
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
@@ -282,7 +295,7 @@ object Bot {
             val b = JSONObject().put("chat_id", chat(c)).put("text", text.take(4000))
             if (markup != null) b.put("reply_markup", markup)
             api(c, "sendMessage", b)
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     private fun tombol(text: String, data: String) = JSONObject().put("text", text).put("callback_data", data)
@@ -329,7 +342,7 @@ object Bot {
     private fun tombolPesan(c: Context, otp: String?): JSONObject? {
         if (namaBot.first != token(c)) try {
             namaBot = token(c) to api(c, "getMe", JSONObject()).getJSONObject("result").getString("username")
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         val b = mutableListOf<JSONObject>()
         if (otp != null) b.add(JSONObject().put("text", if (Regex("^\\d+$").matches(otp)) "OTP $otp" else "Kode $otp").put("copy_text", JSONObject().put("text", otp)))
         if (namaBot.first == token(c)) b.add(JSONObject().put("text", "Bot SMS").put("url", "https://t.me/${namaBot.second}"))
@@ -439,7 +452,7 @@ object Bot {
         var ok = 0
         val waktuKirim = System.currentTimeMillis()
         for ((i, n) in nomor.withIndex()) {
-            try { Sms.send(c, n, isi, sim); ok++; laporStatusKirim(c, n, waktuKirim) } catch (e: Exception) { say(c, "$n gagal: ${e.message}") }
+            try { Sms.send(c, n, isi, sim); ok++; laporStatusKirim(c, n, waktuKirim) } catch (e: Throwable) { say(c, "$n gagal: ${e.message ?: e.javaClass.simpleName}") }
             if (i < nomor.size - 1) Thread.sleep(3000)
         }
         say(c, "Masuk antrean: $ok/${nomor.size}\nJam: ${jam(waktuKirim)}")
@@ -462,7 +475,7 @@ object Bot {
                 "bulk" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) say(c, TANYA_BULK, tanya) else say(c, "Hanya admin yang boleh mengirim SMS.")
                 "bulkkirim" -> pendingBulk?.let { (n, t, s) -> pendingBulk = null; kirimBanyak(c, n, t, s) } ?: say(c, "Tidak ada kiriman bulk yang tertunda.")
                 "bulkbatal" -> { pendingBulk = null; say(c, "Kirim bulk dibatalkan.") }
-                "export" -> try { kirimFile(c, "history.csv", csvHistory(c), "Riwayat SMS") } catch (e: Exception) { say(c, "Gagal export: ${e.message}") }
+                "export" -> try { kirimFile(c, "history.csv", csvHistory(c), "Riwayat SMS") } catch (e: Throwable) { say(c, "Gagal export: ${e.message ?: e.javaClass.simpleName}") }
                 "cari" -> say(c, TANYA_CARI, tanya)
                 "laporan" -> laporanHarian(c)
                 "live" -> { prefs(c).edit().putBoolean("live", !prefs(c).getBoolean("live", false)).apply(); menu(c) }
