@@ -470,42 +470,71 @@ object Bot {
 
     private fun esc(x: String) = x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    // kartu grup berbentuk tabel (Rich Message). Kalau ditolak Telegram, pakai kartu teks biasa
-    private fun kirimKartuGrup(c: Context, m: Map<String, Any>, otp: String): Boolean {
+    // kartu tabel (Rich Message) untuk grup, disamarkan
+    // Kalau ditolak Telegram, pakai kartu teks biasa
+    private fun kirimKartu(c: Context, m: Map<String, Any>, otp: String): Boolean {
         var n = nomorSim(c, m["sim"]).removePrefix("+")
         if (n.startsWith("0")) n = "62" + n.drop(1)
         val indo = n.startsWith("62")
         val app = layanan(m)
-        val kode = mapOf("WhatsApp" to "WS", "Telegram" to "TG", "Google" to "GO", "Facebook" to "FB", "Instagram" to "IG", "TikTok" to "TT")[app] ?: ""
-        val nomor = if (n.length >= 8) n.take(if (indo) 2 else 3) + "<sup>OMG</sup>" + n.takeLast(3) else "SIM ${m["sim"]}"
-        val html = "<h4>${if (indo) "🇮🇩 Indonesia" else "🌍"} ${ikonApp[app] ?: "📱"} ${esc(app)} $kode</h4>" +
+        val tujuan = grup(c)
+        val nomor = when {
+            n.isEmpty() -> "SIM ${m["sim"]}"
+            n.length >= 8 -> n.take(if (indo) 2 else 3) + "<sup>OMG</sup>" + n.takeLast(3)
+            else -> "OMG"
+        }
+        fun rahasia(x: String) = "<tg-spoiler>$x</tg-spoiler>"
+        val prefix = n.take(6).ifEmpty { "-" }
+        val html = "<h4>🚨 OMG OTP PANEL 🚨</h4><hr/>" +
             "<table bordered>" +
+            "<tr><td colspan=\"2\" align=\"center\">📱 SERVICE : <b>${esc(app)}</b></td></tr>" +
             "<tr><td align=\"center\">${if (indo) "#ID " else ""}$nomor</td><td align=\"center\">🛡 <code>OMG</code></td></tr>" +
-            "<tr><td align=\"center\">⏳ <tg-spoiler>${esc(otp)}</tg-spoiler></td><td align=\"center\">🌐 ${if (indo) "#IND" else "-"}</td></tr>" +
-            "<tr><td colspan=\"2\" align=\"center\">🔢 PREFIX : <tg-spoiler>${n.take(6).ifEmpty { "-" }}</tg-spoiler></td></tr>" +
-            "</table>"
+            "<tr><td align=\"center\">⏳ ${rahasia(esc(otp))}</td><td align=\"center\">🌐 ${if (indo) "#IND" else "-"}</td></tr>" +
+            "<tr><td colspan=\"2\" align=\"center\">🔢 PREFIX : ${rahasia(prefix)}</td></tr>" +
+            "</table><hr/>"
 
-        val tombolBot = tombolPesan(c, null, true)?.getJSONArray("inline_keyboard")?.getJSONArray(0)?.getJSONObject(0)
-        val baris = JSONArray()
-        if (tombolBot != null) baris.put(tombolBot.put("text", "💻 Panel"))
-        val file = prefs(c).getString("linkfile", "") ?: ""
-        if (file.isNotEmpty()) baris.put(JSONObject().put("text", "📂 All Files").put("style", "danger").put("url", file))
-        val salin = JSONObject().put("text", "📋 COPY OTP").put("style", "success").put("copy_text", JSONObject().put("text", otp))
+        val tombol = tombolPesan(c, null, true)?.getJSONArray("inline_keyboard")?.getJSONArray(0)?.getJSONObject(0)
+        val salin = JSONObject().put("text", "📋 COPY OTP").put("style", "success")
+            .put("copy_text", JSONObject().put("text", otp))
+        val papan = JSONArray().put(JSONArray().put(salin))
+        if (tombol != null) papan.put(JSONArray().put(tombol.put("text", "💻 Panel")))
+        val markup = JSONObject().put("inline_keyboard", papan)
 
         return try {
-            api(c, "sendRichMessage", JSONObject().put("chat_id", grup(c))
+            api(c, "sendRichMessage", JSONObject().put("chat_id", tujuan)
                 .put("rich_message", JSONObject().put("html", html).put("skip_entity_detection", true))
-                .put("reply_markup", JSONObject().put("inline_keyboard", JSONArray().put(JSONArray().put(salin)).put(baris))))
+                .put("reply_markup", markup))
             true
         } catch (_: Throwable) {
-            // cadangan kartu teks, OTP dan prefix tetap diburamkan
             val teks = esc(kartuOtp(c, m, otp, true))
                 .replace("OTP : ${esc(otp)}", "OTP : <tg-spoiler>${esc(otp)}</tg-spoiler>")
-                .replace("PREFIX : ${n.take(4).ifEmpty { "-" }}", "PREFIX : <tg-spoiler>${n.take(6).ifEmpty { "-" }}</tg-spoiler>")
-            val b = JSONObject().put("chat_id", grup(c)).put("text", teks).put("parse_mode", "HTML")
-            tombolPesan(c, otp, true)?.let { b.put("reply_markup", it) }
+                .replace("PREFIX : ${n.take(4).ifEmpty { "-" }}", "PREFIX : <tg-spoiler>$prefix</tg-spoiler>")
+            val b = JSONObject().put("chat_id", tujuan).put("text", teks.take(4000)).put("parse_mode", "HTML").put("reply_markup", markup)
             try { api(c, "sendMessage", b); true } catch (_: Throwable) { false }
         }
+    }
+
+    // kartu PM: nomor, OTP, service, prefix, isi SMS dalam kutipan
+    private fun kirimKartuPm(c: Context, m: Map<String, Any>, otp: String): Boolean {
+        var n = nomorSim(c, m["sim"]).removePrefix("+")
+        if (n.startsWith("0")) n = "62" + n.drop(1)
+        val app = layanan(m)
+        val teks = "🗨️ <b>SMS RECEIVED</b>\n\n" +
+            "📞 ɴᴜᴍʙᴇʀ: ${n.ifEmpty { "SIM ${m["sim"]}" }}\n" +
+            "🔑 ᴏᴛᴘ: ${esc(otp)}\n" +
+            "🏷 sɪᴅ: ${esc(app)} ${ikonApp[app] ?: "📱"}\n" +
+            "🔢 ᴘʀᴇғɪx: ${n.take(6).ifEmpty { "-" }}\n" +
+            "💬 sᴍs:\n" +
+            "<blockquote>${esc((m["text"] as String).take(3000))}</blockquote>"
+        val papan = JSONArray().put(JSONArray().put(JSONObject().put("text", otp).put("style", "success")
+            .put("copy_text", JSONObject().put("text", otp))))
+        val tombolGrup = tombolPesan(c, null, false)?.getJSONArray("inline_keyboard")?.getJSONArray(0)?.getJSONObject(0)
+        if (tombolGrup != null) papan.put(JSONArray().put(tombolGrup.put("text", "💬 GRUP OTP")))
+        return try {
+            api(c, "sendMessage", JSONObject().put("chat_id", chat(c)).put("text", teks).put("parse_mode", "HTML")
+                .put("reply_markup", JSONObject().put("inline_keyboard", papan)))
+            true
+        } catch (_: Throwable) { false }
     }
 
     // nomor SIM penerima: dari pengaturan, kalau kosong coba baca dari kartu
@@ -530,7 +559,7 @@ object Bot {
             else -> "OMG"
         }
         val garis = "━━━━━━━━━━━━━━━"
-        return if (untukGrup) "🚨 SMS OTP 🚨\n$garis\n📱 SERVICE : ${layanan(m)}\n🌍 COUNTRY : ${if (indo) "🇮🇩 Indonesia" else "-"}\n📞 NUMBER : $tampilNomor\n🔑 OTP : $otp\n🔢 PREFIX : ${n.take(4).ifEmpty { "-" }}\n$garis"
+        return if (untukGrup) "🚨 OMG OTP PANEL 🚨\n$garis\n📱 SERVICE : ${layanan(m)}\n📞 NUMBER : $tampilNomor\n🔑 OTP : $otp\n🔢 PREFIX : ${n.take(4).ifEmpty { "-" }}\n$garis"
         else "🎉 NEW OTP RECEIVED\n$garis\n📞 $tampilNomor${if (indo) " #ID 🇮🇩" else ""}\n${ikonApp[layanan(m)] ?: "📱"} ${layanan(m)}\n🔑 OTP: $otp\n$garis"
     }
 
@@ -557,8 +586,8 @@ object Bot {
     // kirim kartu OTP ke grup (tombol ke bot) dan ke chat bot (tombol ke grup)
     private fun kirimOtp(c: Context, m: Map<String, Any>): Boolean {
         val otp = otpDari(m["text"] as String) ?: return false
-        kirimKartuGrup(c, m, otp)
-        if (chat(c) != grup(c)) say(c, kartuOtp(c, m, otp, false), tombolPesan(c, otp, false))
+        kirimKartu(c, m, otp)
+        if (chat(c) != grup(c)) kirimKartuPm(c, m, otp)
         return true
     }
 
@@ -568,7 +597,6 @@ object Bot {
             baris(tombol(if (aktif) "🔴 Matikan filter" else "🟢 Aktifkan filter", "otptoggle")),
             baris(tombol("👥 Set ID grup", "setgrup"), tombol("📞 Set nomor", "setnomor")),
             baris(tombol("🤖 Set link bot", "setlink"), tombol("💬 Set link grup", "setlinkgrup")),
-            baris(tombol("📂 Set link All Files", "setlinkfile")),
             baris(tombol("🧪 Tes kirim ke grup", "tesgrup")),
             baris(tombol("⬅️ Menu", "menu"))))
     }
@@ -576,7 +604,6 @@ object Bot {
     private const val TANYA_GRUP = "👥 Balas pesan ini: ID grup (contoh -1001234567890)"
     private const val TANYA_LINK = "🔗 Balas pesan ini: link (https://...) atau - untuk kembali ke link bot"
     private const val TANYA_LINKGRUP = "💬 Balas pesan ini: link grup (https://t.me/...) atau - untuk hapus"
-    private const val TANYA_LINKFILE = "📂 Balas pesan ini: link All Files (https://...) atau - untuk hapus"
     private const val TANYA_NOMOR = "📞 Balas pesan ini: slot|nomor (contoh 1|628123456789)"
     private const val TANYA_SATU = "✉️ Balas pesan ini: nomor|isi pesan"
     private const val TANYA_BULK = "📨 Balas pesan ini: nomor1,nomor2|isi pesan (maks. 50)"
@@ -702,15 +729,14 @@ object Bot {
                 "cari" -> tampil(c, TANYA_CARI, tanya)
                 "laporan" -> laporanHarian(c, true)
                 "otp" -> menuOtp(c)
-                "otptoggle", "setgrup", "setlink", "setlinkgrup", "setlinkfile", "setnomor", "tesgrup" -> {
+                "otptoggle", "setgrup", "setlink", "setlinkgrup", "setnomor", "tesgrup" -> {
                     if (!isAdmin(c, cb.getJSONObject("from").getLong("id"))) tampil(c, "⛔ Hanya admin yang boleh mengubah OTP filter.")
                     else when (cb.getString("data")) {
                         "setgrup" -> tampil(c, TANYA_GRUP, tanya)
                         "setlink" -> tampil(c, TANYA_LINK, tanya)
                         "setlinkgrup" -> tampil(c, TANYA_LINKGRUP, tanya)
-                        "setlinkfile" -> tampil(c, TANYA_LINKFILE, tanya)
                         "setnomor" -> tampil(c, TANYA_NOMOR, tanya)
-                        "tesgrup" -> tampil(c, if (grup(c).isNotEmpty() && kirimKartuGrup(c, mapOf("from" to "TES", "text" to "WhatsApp OTP 123456", "sim" to Sms.sim(c)), "123456"))
+                        "tesgrup" -> tampil(c, if (grup(c).isNotEmpty() && kirimKartu(c, mapOf("from" to "TES", "text" to "WhatsApp OTP 123456", "sim" to Sms.sim(c)), "123456"))
                             "✅ Terkirim ke grup" else "❌ Gagal. Cek ID grup dan pastikan bot sudah dimasukkan ke grup.")
                         else -> {
                             if (grup(c).isEmpty()) tampil(c, "⚠️ Set ID grup dulu.")
@@ -733,7 +759,7 @@ object Bot {
         val asal = msg.optJSONObject("reply_to_message")?.optString("text")
         val idPesan = msg.getLong("message_id")
         if (asal == TANYA_CARI) { hapus(c, idPesan); cari(c, text.trim()); return }
-        if (asal == TANYA_GRUP || asal == TANYA_LINK || asal == TANYA_LINKGRUP || asal == TANYA_LINKFILE || asal == TANYA_NOMOR) {
+        if (asal == TANYA_GRUP || asal == TANYA_LINK || asal == TANYA_LINKGRUP || asal == TANYA_NOMOR) {
             hapus(c, idPesan)
             if (!isAdmin(c, msg.optJSONObject("from")?.optLong("id") ?: -1L)) { tampil(c, "⛔ Hanya admin yang boleh mengubah OTP filter."); return }
             var isian = text.trim()
@@ -747,7 +773,7 @@ object Bot {
             } else {
                 if (isian.startsWith("t.me/")) isian = "https://$isian"
                 require(isian == "-" || Regex("^https://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(/\\S*)?$").matches(isian)) { "Link harus diawali https://" }
-                prefs(c).edit().putString(when (asal) { TANYA_LINK -> "link"; TANYA_LINKFILE -> "linkfile"; else -> "linkgrup" }, if (isian == "-") "" else isian).apply()
+                prefs(c).edit().putString(if (asal == TANYA_LINK) "link" else "linkgrup", if (isian == "-") "" else isian).apply()
             }
             menuOtp(c)
             return
