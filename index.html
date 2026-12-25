@@ -276,6 +276,27 @@ function dashboard(){
     ...urutan('Status follow-up',Object.values(kontak).map(k=>k.status).filter(Boolean)),
     ...urutan('Pengirim tersering',masuk.map(m=>namaDari(m.from))),
     ...urutan('Kategori saya',masuk.filter(m=>kategori[m.from]).map(m=>kategori[m.from])));
+  muatSimInfo();
+}
+// info rinci SIM (nomor bisa disalin, sinyal, operator)
+async function muatSimInfo(){
+  let sims; try{sims=(await api('/sims',{})).sims}catch{return}
+  if(!sims||!sims.length) return;
+  const det=el('details','kartu'),div=el('div','');
+  det.append(el('summary','','📶 Info SIM'));
+  sims.forEach(s=>{
+    div.append(el('p','',`SIM ${s.slot} · ${s.name} · ${s.sinyalTeks}`));
+    if(s.nomor){
+      const p=el('p','',`📞 ${s.nomor} `);
+      const t=el('span','salin','Salin nomor');
+      t.onclick=()=>{
+        const a=document.createElement('textarea');a.value=s.nomor;document.body.append(a);a.select();
+        const ok=document.execCommand('copy');a.remove();t.textContent=ok?'Tersalin':'Gagal salin';
+      };
+      p.append(t);div.append(p);
+    }
+  });
+  det.append(div);$('dash').append(det);
 }
 const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;if(x!==undefined)e.textContent=x;return e};
 const clock=t=>new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});

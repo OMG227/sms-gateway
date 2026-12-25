@@ -128,6 +128,16 @@ class MainActivity : Activity() {
             })
         }
         body.addView(grup)
+        // info rinci: nomor (bisa disalin) dan sinyal per SIM
+        sims.forEach { s ->
+            val slot = s["slot"] as Int
+            val nomor = (s["nomor"] as String).ifEmpty { "belum diatur" }
+            body.addView(TextView(this).apply {
+                text = "SIM $slot · ${s["sinyalTeks"]}\n📞 $nomor"
+                setPadding(0, 4, 0, 4)
+            })
+            if ((s["nomor"] as String).isNotEmpty()) tombol("📋 Salin nomor SIM $slot") { salin(s["nomor"] as String) }
+        }
     }
 
     private fun server(nyala: Boolean) {

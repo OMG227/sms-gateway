@@ -45,6 +45,18 @@ object Crash {
 
 object Sms {
     private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
+    // level sinyal per slot (0..4, -1 = tidak diketahui), diisi oleh thread gw-tick
+    val sinyalCache = java.util.Collections.synchronizedMap(mutableMapOf<Int, Int>())
+    fun subId(c: Context, slot: Int): Int? = subs(c).firstOrNull { it.simSlotIndex + 1 == slot }?.subscriptionId
+    // nomor SIM: dari pengaturan kalau diisi manual, kalau tidak coba baca dari kartu
+    fun nomor(c: Context, slot: Int): String {
+        val simpan = prefs(c).getString("nomor$slot", "") ?: ""
+        if (simpan.isNotEmpty()) return simpan
+        @Suppress("DEPRECATION")
+        val n = try { subs(c).firstOrNull { it.simSlotIndex + 1 == slot }?.number } catch (_: Throwable) { null }
+        return n?.filter { it.isDigit() } ?: ""
+    }
+    fun teksSinyal(level: Int?) = when (level) { 4 -> "Sangat kuat"; 3 -> "Kuat"; 2 -> "Sedang"; 1 -> "Lemah"; 0 -> "Tidak ada"; else -> "Tidak diketahui" }
 
     fun token(c: Context): String {
         prefs(c).getString("token", null)?.let { if (it.length == 6) return it }
@@ -69,12 +81,15 @@ object Sms {
         SubscriptionManager.from(c).activeSubscriptionInfoList ?: emptyList()
     } catch (_: Throwable) { emptyList() }
 
-    fun sims(c: Context) = subs(c).map { mapOf("slot" to it.simSlotIndex + 1, "name" to it.carrierName.toString()) }
+    fun sims(c: Context) = subs(c).map {
+        val slot = it.simSlotIndex + 1
+        mapOf("slot" to slot, "name" to it.carrierName.toString(), "nomor" to nomor(c, slot),
+            "sinyal" to (sinyalCache[slot] ?: -1), "sinyalTeks" to teksSinyal(sinyalCache[slot]))
+    }
 
     fun send(c: Context, to: String, text: String, slot: Int) {
         require(to.isNotBlank() && text.isNotBlank()) { "Nomor dan pesan wajib diisi" }
-        val id = subs(c).firstOrNull { it.simSlotIndex + 1 == slot }?.subscriptionId
-            ?: throw IllegalArgumentException("SIM $slot tidak ada")
+        val id = subId(c, slot) ?: throw IllegalArgumentException("SIM $slot tidak ada")
         @Suppress("DEPRECATION")
         val m = if (Build.VERSION.SDK_INT >= 31)
             c.getSystemService(SmsManager::class.java).createForSubscriptionId(id)
@@ -216,6 +231,11 @@ class GatewayService : Service() {
             reply(200, "text/html", assets.open("index.html").use { it.readBytes() })
             return
         }
+        // /ping: tanpa token, buat dicek monitoring uptime (UptimeRobot dll) dari jaringan lokal yang sama
+        if (parts[0] == "GET" && path == "/ping") {
+            reply(200, "text/plain", "OK".toByteArray())
+            return
+        }
         var code = 200
         val res = JSONObject()
         try {
@@ -310,6 +330,8 @@ object Bot {
             var sebelumnyaSsid = ssid(c)
             var lastSms = System.currentTimeMillis()
             var tick = 0
+            var slotSebelumnya = Sms.sims(c).map { it["slot"] as Int }.toSet()
+            val sinyalBuruk = mutableMapOf<Int, Int>()
             while (g == gen) try {
                 Thread.sleep(8000)
                 tick++
@@ -326,11 +348,34 @@ object Bot {
                         lastSms = (m["time"] as String).toLong()
                     }
                 } else lastSms = System.currentTimeMillis()
-                // WiFi terputus: tiap ~24 detik
+                // WiFi terputus, SIM dicabut, dan sinyal hilang: tiap ~24 detik
                 if (tick % 3 == 0) {
                     val now = ssid(c)
                     if (sebelumnyaSsid != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
                     sebelumnyaSsid = now
+
+                    val simsSekarang = Sms.sims(c)
+                    val slotSekarang = simsSekarang.map { it["slot"] as Int }.toSet()
+                    (slotSebelumnya - slotSekarang).forEach { peringatan(c, "SIM slot $it dicabut atau tidak terbaca.") }
+                    (slotSekarang - slotSebelumnya).forEach { s ->
+                        peringatan(c, "SIM slot $s terpasang (${simsSekarang.first { it["slot"] == s }["name"]}).")
+                    }
+                    slotSebelumnya = slotSekarang
+
+                    simsSekarang.forEach { s ->
+                        val slot = s["slot"] as Int
+                        val id = Sms.subId(c, slot)
+                        val lvl = if (id != null) levelSinyal(c, id) else -1
+                        Sms.sinyalCache[slot] = lvl
+                        if (lvl in 0..1) {
+                            val n = (sinyalBuruk[slot] ?: 0) + 1
+                            sinyalBuruk[slot] = n
+                            if (n == 3) peringatan(c, "Sinyal SIM slot $slot ${if (lvl == 0) "hilang" else "lemah"}.")
+                        } else {
+                            if ((sinyalBuruk[slot] ?: 0) >= 3) peringatan(c, "Sinyal SIM slot $slot sudah normal kembali.")
+                            sinyalBuruk[slot] = 0
+                        }
+                    }
                 }
                 // laporan harian jam 23:59: cek tiap ~32 detik
                 if (tick % 4 == 0) {
@@ -422,6 +467,7 @@ object Bot {
         tampil(c, "📱 SMS GATEWAY\n━━━━━━━━━━━━━━\n🟢 Server aktif\n📶 SSID : ${ssid(c)}\n💳 SIM kirim : ${Sms.sim(c)}\n\nPilih menu:", keyboard(
             baris(tombol("📩 SMS terbaru", "baru"), tombol("🗂 History", "history")),
             baris(tombol("🔍 Cari SMS", "cari"), tombol("📊 Laporan", "laporan")),
+            baris(tombol("📈 Mingguan", "minggu")),
             baris(tombol("✉️ Kirim satuan", "satu"), tombol("📨 Kirim bulk", "bulk")),
             baris(tombol(live, "live"), tombol("📄 Export CSV", "export")),
             baris(tombol("🔐 OTP Filter", "otp"), tombol("📢 Pesan ke grup", "pesangrup")),
@@ -480,7 +526,7 @@ object Bot {
         if (n.startsWith("0")) n = "62" + n.drop(1)
         val indo = n.startsWith("62")
         val app = layanan(m)
-        val tujuan = grup(c)
+        val tujuan = grupUntuk(c, m["sim"])
         val nomor = when {
             n.isEmpty() -> "SIM ${m["sim"]}"
             n.length >= 8 -> n.take(if (indo) 2 else 3) + "<sup>OMG</sup>" + n.takeLast(3)
@@ -541,15 +587,18 @@ object Bot {
     }
 
     // nomor SIM penerima: dari pengaturan, kalau kosong coba baca dari kartu
-    private fun nomorSim(c: Context, slot: Any?): String {
-        val simpan = prefs(c).getString("nomor$slot", "") ?: ""
-        if (simpan.isNotEmpty()) return simpan
-        @Suppress("DEPRECATION")
-        val n = try {
-            SubscriptionManager.from(c).activeSubscriptionInfoList?.firstOrNull { it.simSlotIndex + 1 == slot }?.number
-        } catch (_: Throwable) { null }
-        return n?.filter { it.isDigit() } ?: ""
-    }
+    private fun nomorSim(c: Context, slot: Any?): String = (slot as? Int)?.let { Sms.nomor(c, it) } ?: ""
+
+    // TelephonyManager per subscription (API 26+); di bawah itu pakai TelephonyManager default (device, bukan per-SIM)
+    private fun teleManager(c: Context, subId: Int): android.telephony.TelephonyManager? = try {
+        val base = c.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        if (Build.VERSION.SDK_INT >= 26) base.createForSubscriptionId(subId) else base
+    } catch (_: Throwable) { null }
+
+    // level sinyal 0 (tidak ada) .. 4 (sangat kuat), -1 kalau tidak bisa dibaca (API lama/izin)
+    private fun levelSinyal(c: Context, subId: Int): Int = try {
+        if (Build.VERSION.SDK_INT >= 29) teleManager(c, subId)?.signalStrength?.level ?: -1 else -1
+    } catch (_: Throwable) { -1 }
 
     private fun kartuOtp(c: Context, m: Map<String, Any>, otp: String, untukGrup: Boolean): String {
         var n = nomorSim(c, m["sim"]).removePrefix("+")
@@ -585,12 +634,15 @@ object Bot {
     }
 
     private fun grup(c: Context) = prefs(c).getString("grup", "") ?: ""
+    // grup tujuan per SIM: pakai override grup1/grup2 kalau diatur, kalau tidak pakai grup umum
+    private fun grupUntuk(c: Context, slot: Any?): String =
+        (slot as? Int)?.let { prefs(c).getString("grup$it", "")?.ifEmpty { null } } ?: grup(c)
 
     // kirim kartu OTP ke grup (tombol ke bot) dan ke chat bot (tombol ke grup)
     private fun kirimOtp(c: Context, m: Map<String, Any>): Boolean {
         val otp = otpDari(m["text"] as String) ?: return false
         kirimKartu(c, m, otp)
-        if (chat(c) != grup(c)) kirimKartuPm(c, m, otp)
+        if (chat(c) != grupUntuk(c, m["sim"])) kirimKartuPm(c, m, otp)
         return true
     }
 
@@ -602,15 +654,19 @@ object Bot {
 
     private fun menuOtp(c: Context) {
         val aktif = prefs(c).getBoolean("otpfilter", false)
-        tampil(c, "🔐 OTP FILTER\n━━━━━━━━━━━━━━\nStatus : ${if (aktif) "🟢 AKTIF" else "🔴 mati"}\n👥 ID grup : ${grup(c).ifEmpty { "belum diatur" }}\n🤖 Link bot : ${prefs(c).getString("link", "")?.ifEmpty { null } ?: "otomatis"}\n💬 Link grup : ${prefs(c).getString("linkgrup", "")?.ifEmpty { null } ?: "belum diatur"}\n📞 SIM 1 : ${nomorSim(c, 1).ifEmpty { "belum diatur" }}\n📞 SIM 2 : ${nomorSim(c, 2).ifEmpty { "belum diatur" }}\n\nKirim /id di grup untuk melihat ID-nya.", keyboard(
+        fun ovr(slot: Int) = prefs(c).getString("grup$slot", "")?.ifEmpty { null } ?: "pakai ID grup umum"
+        tampil(c, "🔐 OTP FILTER\n━━━━━━━━━━━━━━\nStatus : ${if (aktif) "🟢 AKTIF" else "🔴 mati"}\n👥 ID grup (umum) : ${grup(c).ifEmpty { "belum diatur" }}\n👥 Grup khusus SIM 1 : ${ovr(1)}\n👥 Grup khusus SIM 2 : ${ovr(2)}\n🤖 Link bot : ${prefs(c).getString("link", "")?.ifEmpty { null } ?: "otomatis"}\n💬 Link grup : ${prefs(c).getString("linkgrup", "")?.ifEmpty { null } ?: "belum diatur"}\n📞 SIM 1 : ${nomorSim(c, 1).ifEmpty { "belum diatur" }}\n📞 SIM 2 : ${nomorSim(c, 2).ifEmpty { "belum diatur" }}\n\nKirim /id di grup untuk melihat ID-nya.", keyboard(
             baris(tombol(if (aktif) "🔴 Matikan filter" else "🟢 Aktifkan filter", "otptoggle")),
             baris(tombol("👥 Set ID grup", "setgrup"), tombol("📞 Set nomor", "setnomor")),
+            baris(tombol("👥 Grup SIM 1", "setgrup1"), tombol("👥 Grup SIM 2", "setgrup2")),
             baris(tombol("🤖 Set link bot", "setlink"), tombol("💬 Set link grup", "setlinkgrup")),
             baris(tombol("🧪 Tes kirim ke grup", "tesgrup")),
             baris(tombol("⬅️ Menu", "menu"))))
     }
 
-    private const val TANYA_GRUP = "👥 Balas pesan ini: ID grup (contoh -1001234567890)"
+    private const val TANYA_GRUP = "👥 Balas pesan ini: ID grup umum (contoh -1001234567890)"
+    private const val TANYA_GRUP1 = "👥 Balas pesan ini: ID grup khusus SIM 1, atau - untuk pakai ID grup umum"
+    private const val TANYA_GRUP2 = "👥 Balas pesan ini: ID grup khusus SIM 2, atau - untuk pakai ID grup umum"
     private const val TANYA_LINK = "🔗 Balas pesan ini: link (https://...) atau - untuk kembali ke link bot"
     private const val TANYA_LINKGRUP = "💬 Balas pesan ini: link grup (https://t.me/...) atau - untuk hapus"
     private const val TANYA_NOMOR = "📞 Balas pesan ini: slot|nomor (contoh 1|628123456789)"
@@ -648,7 +704,26 @@ object Bot {
     private fun laporanHarian(c: Context, layar: Boolean = false) {
         val hariIni = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
         val h = Sms.history(c, 1000).filter { jam((it["time"] as String).toLong()).startsWith(hariIni) }
-        val isi = "📊 Laporan harian $hariIni\n\nSMS masuk : ${h.count { it["me"] != true }}\nTerkirim  : ${h.count { it["status"] == "terkirim" }}\nGagal     : ${h.count { it["status"] == "gagal" }}"
+        val perLayanan = h.filter { it["me"] != true }.groupingBy { layanan(it) }.eachCount()
+            .entries.sortedByDescending { it.value }.take(10)
+            .joinToString("\n") { (nama, n) -> "${ikonApp[nama] ?: "📱"} $nama : $n" }.ifEmpty { "-" }
+        val isi = "📊 Laporan harian $hariIni\n\nSMS masuk : ${h.count { it["me"] != true }}\nTerkirim  : ${h.count { it["status"] == "terkirim" }}\nGagal     : ${h.count { it["status"] == "gagal" }}\n\nPer layanan:\n$perLayanan"
+        if (layar) tampil(c, isi) else say(c, isi)
+    }
+
+    // grafik batang teks 7 hari terakhir, dihitung dari SMS masuk
+    private fun laporanMingguan(c: Context, layar: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val h = Sms.history(c, 5000).filter { (it["time"] as String).toLongOrNull()?.let { t -> t >= now - 7L * 86_400_000 } == true && it["me"] != true }
+        val fmtHari = java.text.SimpleDateFormat("dd/MM", java.util.Locale.US)
+        val fmtTgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US)
+        val perHari = (6 downTo 0).map { d ->
+            val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -d) }
+            fmtHari.format(cal.time) to h.count { jam((it["time"] as String).toLong()).startsWith(fmtTgl.format(cal.time)) }
+        }
+        val maks = (perHari.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+        val grafik = perHari.joinToString("\n") { (l, n) -> "$l ${"█".repeat((n * 10 / maks).coerceAtLeast(if (n > 0) 1 else 0))} $n" }
+        val isi = "📈 Statistik 7 hari terakhir\n━━━━━━━━━━━━━━\nSMS masuk per hari:\n$grafik\n\nTotal masuk : ${h.size}"
         if (layar) tampil(c, isi) else say(c, isi)
     }
 
@@ -743,15 +818,18 @@ object Bot {
                     else -> TANYA_PESAN
                 }, if (isAdmin(c, cb.getJSONObject("from").getLong("id")) && grup(c).isNotEmpty()) tanya else kembali())
                 "laporan" -> laporanHarian(c, true)
+                "minggu" -> laporanMingguan(c, true)
                 "otp" -> menuOtp(c)
-                "otptoggle", "setgrup", "setlink", "setlinkgrup", "setnomor", "tesgrup" -> {
+                "otptoggle", "setgrup", "setgrup1", "setgrup2", "setlink", "setlinkgrup", "setnomor", "tesgrup" -> {
                     if (!isAdmin(c, cb.getJSONObject("from").getLong("id"))) tampil(c, "⛔ Hanya admin yang boleh mengubah OTP filter.")
                     else when (cb.getString("data")) {
                         "setgrup" -> tampil(c, TANYA_GRUP, tanya)
+                        "setgrup1" -> tampil(c, TANYA_GRUP1, tanya)
+                        "setgrup2" -> tampil(c, TANYA_GRUP2, tanya)
                         "setlink" -> tampil(c, TANYA_LINK, tanya)
                         "setlinkgrup" -> tampil(c, TANYA_LINKGRUP, tanya)
                         "setnomor" -> tampil(c, TANYA_NOMOR, tanya)
-                        "tesgrup" -> tampil(c, if (grup(c).isNotEmpty() && kirimKartu(c, mapOf("from" to "TES", "text" to "WhatsApp OTP 123456", "sim" to Sms.sim(c)), "123456"))
+                        "tesgrup" -> tampil(c, if (grupUntuk(c, Sms.sim(c)).isNotEmpty() && kirimKartu(c, mapOf("from" to "TES", "text" to "WhatsApp OTP 123456", "sim" to Sms.sim(c)), "123456"))
                             "✅ Terkirim ke grup" else "❌ Gagal. Cek ID grup dan pastikan bot sudah dimasukkan ke grup.")
                         else -> {
                             if (grup(c).isEmpty()) tampil(c, "⚠️ Set ID grup dulu.")
@@ -783,13 +861,16 @@ object Bot {
             tampil(c, if (ok) "✅ Pesan terkirim ke grup" else "❌ Gagal. Cek ID grup, pastikan bot sudah masuk grup dan boleh mengirim pesan.")
             return
         }
-        if (asal == TANYA_GRUP || asal == TANYA_LINK || asal == TANYA_LINKGRUP || asal == TANYA_NOMOR) {
+        if (asal == TANYA_GRUP || asal == TANYA_GRUP1 || asal == TANYA_GRUP2 || asal == TANYA_LINK || asal == TANYA_LINKGRUP || asal == TANYA_NOMOR) {
             hapus(c, idPesan)
             if (!isAdmin(c, msg.optJSONObject("from")?.optLong("id") ?: -1L)) { tampil(c, "⛔ Hanya admin yang boleh mengubah OTP filter."); return }
             var isian = text.trim()
             if (asal == TANYA_GRUP) {
                 require(Regex("^-?\\d{5,}$").matches(isian)) { "ID grup harus angka, contoh -1001234567890" }
                 prefs(c).edit().putString("grup", isian).apply()
+            } else if (asal == TANYA_GRUP1 || asal == TANYA_GRUP2) {
+                require(isian == "-" || Regex("^-?\\d{5,}$").matches(isian)) { "ID grup harus angka atau - , contoh -1001234567890" }
+                prefs(c).edit().putString(if (asal == TANYA_GRUP1) "grup1" else "grup2", if (isian == "-") "" else isian).apply()
             } else if (asal == TANYA_NOMOR) {
                 val cocok = Regex("^([12])\\|\\+?(\\d{8,15})$").find(isian.replace(" ", ""))
                 require(cocok != null) { "Format: slot|nomor, contoh 1|628123456789" }
