@@ -175,8 +175,12 @@ function cek(){
   });
   lama=new Set(msgs.map(kunciPesan));
 }
+let tanda='';
 async function load(){
-  msgs=(await api('/history',{limit:500})).messages.map(m=>({...m,time:+m.time,unread:!m.me&&+m.time>(seen[m.from]||0)}));
+  const data=await api('/history',{limit:200}), baru=JSON.stringify(data.messages);
+  if(baru===tanda) return;
+  tanda=baru;
+  msgs=data.messages.map(m=>({...m,time:+m.time,unread:!m.me&&+m.time>(seen[m.from]||0)}));
   cek();draw();
 }
 const tipe={
@@ -374,7 +378,7 @@ $('send').onclick=async()=>{
 $('login').onsubmit=async e=>{
   e.preventDefault(); token=$('code').value.toUpperCase();
   try{suara=new AudioContext()}catch{}
-  try{await load();$('login').hidden=true;$('app').hidden=false;setInterval(()=>load().catch(()=>{}),5000)}
+  try{await load();$('login').hidden=true;$('app').hidden=false;setInterval(()=>{if(!document.hidden) load().catch(()=>{})},8000)}
   catch(x){token='';$('err').textContent=x.message}
 };
 </script>

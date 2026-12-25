@@ -82,7 +82,7 @@ object Sms {
         m.sendMultipartTextMessage(to, null, m.divideMessage(text), null, null)
     }
 
-    fun inbox(c: Context, limit: Int) = read(c, "content://sms/inbox", limit)
+    fun inbox(c: Context, limit: Int, where: String? = null) = read(c, "content://sms/inbox", limit, where)
 
     // type 1 = masuk, 2 = terkirim, 4/6 = antre, 5 = gagal
     fun history(c: Context, limit: Int) = read(c, "content://sms", limit, "type IN (1,2,4,5,6)")
@@ -274,8 +274,8 @@ object Bot {
         // perintah dan tombol
         liteThread("gw-poll") {
             while (g == gen) try {
-                if (token(c).isEmpty()) { Thread.sleep(3000); continue }
-                val r = api(c, "getUpdates", JSONObject().put("offset", prefs(c).getLong("offset", 0)).put("timeout", 20))
+                if (token(c).isEmpty()) { Thread.sleep(10000); continue }
+                val r = api(c, "getUpdates", JSONObject().put("offset", prefs(c).getLong("offset", 0)).put("timeout", 50))
                 val a = r.getJSONArray("result")
                 for (i in 0 until a.length()) {
                     if (g != gen) break
@@ -287,30 +287,33 @@ object Bot {
             } catch (_: Throwable) { Thread.sleep(5000) }
         }
         // gabungan: cek SMS baru, cek WiFi putus, dan laporan harian — dulu 3 thread terpisah,
-        // sekarang 1 thread saja (tick tiap 4 detik) supaya lebih hemat RAM di HP lama
+        // sekarang 1 thread saja (tick tiap 8 detik) supaya lebih hemat RAM di HP lama
         liteThread("gw-tick") {
             var lapor = ""
             var sebelumnyaSsid = ssid(c)
             var lastSms = System.currentTimeMillis()
             var tick = 0
             while (g == gen) try {
-                Thread.sleep(4000)
+                Thread.sleep(8000)
                 tick++
-                // SMS baru: tiap tick (~4 detik)
-                val baru = Sms.inbox(c, 10).filter { (it["time"] as String).toLong() > lastSms }.reversed()
-                for (m in baru) {
-                    if (prefs(c).getBoolean("autosim", false)) (m["sim"] as? Int)?.takeIf { it > 0 }?.let { Sms.setSim(c, it) }
-                    if (prefs(c).getBoolean("live", false)) kirimPesan(c, "SMS BARU", m)
-                    lastSms = (m["time"] as String).toLong()
-                }
-                // WiFi terputus: tiap ~20 detik
-                if (tick % 5 == 0) {
+                // SMS baru: hanya dibaca kalau Live SMS / ganti SIM otomatis aktif
+                val live = prefs(c).getBoolean("live", false)
+                val autosim = prefs(c).getBoolean("autosim", false)
+                if (live || autosim) {
+                    for (m in Sms.inbox(c, 10, "date > $lastSms").reversed()) {
+                        if (autosim) (m["sim"] as? Int)?.takeIf { it > 0 }?.let { Sms.setSim(c, it) }
+                        if (live) kirimPesan(c, "SMS BARU", m)
+                        lastSms = (m["time"] as String).toLong()
+                    }
+                } else lastSms = System.currentTimeMillis()
+                // WiFi terputus: tiap ~24 detik
+                if (tick % 3 == 0) {
                     val now = ssid(c)
                     if (sebelumnyaSsid != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
                     sebelumnyaSsid = now
                 }
                 // laporan harian jam 23:59: cek tiap ~32 detik
-                if (tick % 8 == 0) {
+                if (tick % 4 == 0) {
                     val now = java.util.Calendar.getInstance()
                     val hhmm = "%02d:%02d".format(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
                     val tgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(now.time)
@@ -326,7 +329,7 @@ object Bot {
     private fun api(c: Context, method: String, body: JSONObject): JSONObject {
         val h = URL("https://api.telegram.org/bot${token(c)}/$method").openConnection() as HttpURLConnection
         h.connectTimeout = 10000
-        h.readTimeout = 30000
+        h.readTimeout = 65000
         h.doOutput = true
         h.setRequestProperty("Content-Type", "application/json")
         h.outputStream.use { it.write(body.toString().toByteArray()) }
