@@ -7,6 +7,7 @@ import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private fun allowed(): Boolean {
@@ -27,6 +28,8 @@ class MainActivity : FlutterActivity() {
                 when (c.method) {
                     "info" -> r.success(mapOf("token" to Sms.token(this), "sim" to Sms.sim(this), "running" to GatewayService.running))
                     "newToken" -> { Sms.newToken(this); r.success("Token diganti. Login ulang di web") }
+                    "setBot" -> { Bot.save(this, c.argument<String>("token")!!, c.argument<String>("chat")!!, c.argument<String>("admin") ?: ""); r.success("Bot disimpan. Kirim /menu di Telegram") }
+                    "testBot" -> thread { val hasil = Bot.test(c.argument<String>("token") ?: "", c.argument<String>("chat") ?: ""); runOnUiThread { r.success(hasil) } }
                     "sims" -> r.success(Sms.sims(this))
                     "inbox" -> r.success(Sms.inbox(this, 20))
                     "setSim" -> { Sms.setSim(this, c.arguments as Int); r.success(null) }

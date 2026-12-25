@@ -58,6 +58,23 @@ footer{left:calc(max(0px,50% - 480px) + 240px);right:max(0px,calc(50% - 480px));
 #new{right:max(20px,calc(50% - 460px))}
 .b{max-width:70%}
 }
+
+/* polos */
+:root{--bg:#fff;--card:#fff;--fg:#111;--soft:#f1f1f1;--me:#1a5fb4;--mut:#6b6b6b;--line:#e4e4e4}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111;--card:#111;--fg:#eee;--soft:#222;--me:#3b78c4;--mut:#999;--line:#2a2a2a}}
+input,select,button,textarea{border-radius:6px}
+header{background:var(--bg);color:var(--fg);border-bottom:1px solid var(--line)}
+header b{font-weight:600}
+header button,header select{background:none;color:var(--fg);border:1px solid var(--line)}
+header option{color:var(--fg);background:var(--bg)}
+#list{padding:0 0 100px;gap:0}
+.row{border-radius:0;border-bottom:1px solid var(--line);padding:12px 14px}
+.av{display:none}
+.tag{background:none!important;color:var(--mut);border:1px solid var(--line);border-radius:4px;font-weight:400}
+.badge{border-radius:4px}
+.b{border-radius:8px;background:var(--soft)}
+#new{border-radius:8px;width:auto;height:44px;font-size:15px;padding:0 18px;box-shadow:none}
+#dash button{background:var(--soft)!important;color:var(--fg)}
 @media (min-width:700px){
 body{max-width:980px}
 #app{margin-left:220px;min-height:100vh}
@@ -70,26 +87,49 @@ body{max-width:980px}
 footer{left:calc(max(0px,50% - 490px) + 220px);right:max(0px,calc(50% - 490px));max-width:none;margin:0}
 #new{right:max(20px,calc(50% - 470px))}
 }
+#dash{display:block}
+.grafik{display:flex;align-items:flex-end;gap:8px;margin-top:16px;border-bottom:1px solid var(--line)}
+.kolom{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding-bottom:6px;font-size:13px}
+.kolom i{width:100%;max-width:36px;background:var(--me);border-radius:3px 3px 0 0}
+#tandai{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+#kat{flex:1;min-width:0}
+.sub{margin:20px 0 8px}
+.peringkat{display:grid;grid-template-columns:1fr auto;gap:2px 8px;margin-bottom:10px}
+.peringkat span{overflow-wrap:anywhere}
+.peringkat i{grid-column:1/-1;height:6px;background:var(--me);border-radius:3px}
+.kartu{margin:10px 12px 0;border:1px solid var(--line);border-radius:8px}
+.kartu summary{padding:10px 12px;cursor:pointer;font-weight:600}
+.kartu div{display:grid;gap:8px;padding:0 12px 12px}
+#tpl,#tpl2{min-width:0}
+footer #tpl{width:96px}
+footer{flex-wrap:nowrap;border-top:1px solid var(--line)}
+.row:hover{background:var(--soft)}
+.salin{display:block;width:max-content;margin:3px 0;padding:3px 10px;border-radius:4px;background:var(--me);color:#fff;font-size:13px;cursor:pointer}
+body{zoom:1.12}
+#new{width:auto;height:48px;padding:0 24px;border-radius:24px;font-size:15px;font-weight:600;box-shadow:0 3px 10px #0003}
+header{gap:6px}
+header button,header select{padding:8px 7px;font-size:14px}
 </style>
 </head>
 <body>
 <form id="login" style="padding:25vh 24px;text-align:center;display:grid;gap:12px">
-  <h2>🔒 Masuk ke Pesan</h2><input id="code" maxlength="6" minlength="6" required autocomplete="off" autocapitalize="characters" placeholder="Token 6 karakter">
+  <h2>Masuk ke Pesan</h2><input id="code" maxlength="6" minlength="6" required autocomplete="off" autocapitalize="characters" placeholder="Token 6 karakter">
   <button class="pri">Masuk</button><p id="err" role="alert"></p>
 </form>
 <main id="app" hidden>
 <header>
     <b id="title"></b>
-  <button id="find" aria-label="Cari">🔍</button>
-  <button id="mode" aria-label="Ganti mode">◐</button>
+  <button id="find" aria-label="Cari">Cari</button>
+  <button id="mode" aria-label="Ganti mode">Mode</button>
   <select aria-label="Pilih SIM" id="sim"><option value="1">SIM 1</option><option value="2">SIM 2</option></select>
   <button id="titik" aria-label="Menu">⋮</button>
-  <button id="back" hidden>✕ Tutup</button>
+  <button id="back" hidden>Tutup</button>
 </header>
 <input id="q" type="search" placeholder="Cari nomor atau isi pesan" hidden>
 <div id="laci" hidden><nav id="menu"></nav></div>
 <div id="form" hidden>
   <textarea id="nomor" rows="3"></textarea>
+  <select id="tpl2" aria-label="Template"></select><button id="simpantpl">Simpan sebagai template</button>
   <textarea id="isi" rows="4" placeholder="Isi pesan"></textarea>
   <input id="waktu" type="datetime-local" aria-label="Waktu kirim">
   <button id="kirim" class="pri"></button>
@@ -98,10 +138,16 @@ footer{left:calc(max(0px,50% - 490px) + 220px);right:max(0px,calc(50% - 490px));
 </div>
 <div id="dash"></div>
 <div id="list"></div>
-<button id="new" aria-label="Pesan baru">✎</button>
+<button id="new" aria-label="Pesan baru">Kirim pesan</button>
 <div id="chat" hidden>
+  <details class="kartu"><summary>Data pelanggan</summary><div>
+    <input id="nm" placeholder="Nama pelanggan" aria-label="Nama pelanggan" maxlength="40">
+    <select id="st" aria-label="Status follow-up"></select>
+    <textarea id="ct" rows="2" placeholder="Catatan" aria-label="Catatan"></textarea>
+    <button id="simpankontak" class="pri">Simpan kontak</button></div></details>
+  <div id="tandai"><input id="kat" list="katlist" maxlength="20" placeholder="Kategori, mis. Keluarga" aria-label="Kategori pengirim"><datalist id="katlist"></datalist><button id="simpankat">Tandai</button></div>
   <div id="msgs"></div>
-  <footer><input id="text" placeholder="Tulis pesan"><button id="send" class="pri">Kirim</button></footer>
+  <footer><select id="tpl" aria-label="Template"></select><input id="text" placeholder="Tulis pesan"><button id="send" class="pri">Kirim</button></footer>
 </div>
 </main>
 <script>
@@ -124,8 +170,8 @@ function beri(teks){
 }
 function cek(){
   if(lama) msgs.filter(m=>!lama.has(kunciPesan(m))).slice(0,3).forEach(m=>{
-    if(!m.me) beri('📩 '+m.from+': '+m.text.slice(0,80));
-    else if(m.status==='gagal') beri('❌ Gagal kirim ke '+m.from);
+    if(!m.me) beri(''+m.from+': '+m.text.slice(0,80));
+    else if(m.status==='gagal') beri('Gagal kirim ke '+m.from);
   });
   lama=new Set(msgs.map(kunciPesan));
 }
@@ -134,33 +180,92 @@ async function load(){
   cek();draw();
 }
 const tipe={
-  '🚨 Penipuan':['#c62828',/menang|hadiah|biaya admin|transfer|klik link/i],
-  '🔑 OTP':['#2e7d32',/\botp\b|kode/i],
-  '📢 Iklan':['#ef6c00',/promo|diskon|gratis|cashback/i],
-  '💬 Biasa':['#1565c0',/./]};
+  'Penipuan':['#c62828',/menang|hadiah|biaya admin|transfer|klik link/i],
+  'OTP':['#2e7d32',/\botp\b|kode/i],
+  'Iklan':['#ef6c00',/promo|diskon|gratis|cashback/i],
+  'Biasa':['#1565c0',/./]};
 const tipeDari=m=>Object.keys(tipe).find(k=>tipe[k][1].test(m.text));
-const ikon={Semua:'📨',WhatsApp:'🟢',Gojek:'🛵',Maxim:'🚕',Shopee:'🛍️',Lainnya:'📦'};
+const ikon={Semua:'',WhatsApp:'',Gojek:'',Maxim:'',Shopee:'',Lainnya:''};
 const warna={Semua:'#5e35b1',WhatsApp:'#2e7d32',Gojek:'#00897b',Maxim:'#f9a825',Shopee:'#e64a19',Lainnya:'#546e7a'};
 const cocok=(m,k)=>k==='Semua'||(tipe[k]?tipeDari(m)===k:jenis(m)===k);
 let open='',pilih='Semua';
 const kunci={WhatsApp:/whatsapp/i,Gojek:/gojek|gopay/i,Maxim:/maxim/i,Shopee:/shopee/i};
 const jenis=m=>Object.keys(kunci).find(k=>kunci[k].test(m.from+' '+m.text))||'Lainnya';
+const kategori=Object.assign(Object.create(null),ambil('kategori',{}));
+function urutan(judul,daftarNama){
+  const h=new Map(); daftarNama.forEach(x=>h.set(x,(h.get(x)||0)+1));
+  const a=[...h].sort((x,y)=>y[1]-x[1]).slice(0,5);
+  return [el('p','sub',judul),...(a.length?a.map(([nama,n])=>{
+    const r=el('div','peringkat'),g=el('i','');g.style.width=(n/a[0][1]*100)+'%';
+    r.append(el('span','',nama),el('b','',n),g);return r;
+  }):[el('small','','Belum ada')])];
+}
+/* ===== CRM: kontak, status follow-up, template ===== */
+const STATUS=['Baru','Dihubungi','Tertarik','Closing','Batal'];
+const kontak=Object.assign(Object.create(null),ambil('kontak',{}));
+const template=ambil('template',['Halo {nama}, kami ingin menindaklanjuti percakapan sebelumnya. Balas STOP jika tidak ingin dihubungi.','Terima kasih {nama}, pesanan Anda sedang kami proses.']);
+const norm=n=>String(n).replace(/[\s-]/g,'').replace(/^(\+62|62)(?=8)/,'0');
+const info=n=>kontak[norm(n)]||{};
+const namaDari=n=>info(n).nama||n;
+const isiNama=(teks,n)=>teks.replaceAll('{nama}',info(n).nama||'Kak');
+const berhenti=n=>msgs.some(m=>!m.me&&norm(m.from)===norm(n)&&/^\s*stop\s*$/i.test(m.text));
+function isiTemplate(){
+  for(const id of ['tpl','tpl2']) $(id).replaceChildren(new Option('Pilih template',''),...template.map(t=>new Option(t.slice(0,40),t)));
+}
+function pasangCRM(){
+  $('st').replaceChildren(new Option('Tanpa status',''),...STATUS.map(x=>new Option(x,x)));
+  isiTemplate();
+  $('simpankontak').onclick=()=>{
+    kontak[norm(open)]={nama:$('nm').value.trim(),catatan:$('ct').value.trim(),status:$('st').value};
+    simpan('kontak',kontak);$('simpankontak').textContent='Tersimpan';draw();
+  };
+  $('tpl').onchange=()=>{if($('tpl').value)$('text').value=isiNama($('tpl').value,open);$('tpl').value=''};
+  $('tpl2').onchange=()=>{if($('tpl2').value)$('isi').value=$('tpl2').value;$('tpl2').value=''};
+  $('simpantpl').onclick=()=>{
+    const t=$('isi').value.trim(); if(!t||template.includes(t)) return;
+    template.push(t);simpan('template',template);isiTemplate();$('info').textContent='Template disimpan.';
+  };
+}
+function panelKontak(){
+  if($('nm').dataset.dari===open) return;
+  const k=info(open);
+  $('nm').dataset.dari=open;$('nm').value=k.nama||'';$('ct').value=k.catatan||'';$('st').value=k.status||'';
+  $('simpankontak').textContent='Simpan kontak';
+}
+function tombolOtp(teks){
+  const k=/otp|kode|code|verifikasi/i.test(teks)&&teks.match(/\b(\d{3}-\d{3}|\d{4,8})\b/);
+  if(!k) return '';
+  const t=el('span','salin','Salin '+k[0]);
+  t.onclick=e=>{
+    e.stopPropagation();
+    const a=document.createElement('textarea');a.value=k[0];document.body.append(a);a.select();
+    const ok=document.execCommand('copy');a.remove();t.textContent=ok?'Tersalin':'Gagal salin';
+  };
+  return t;
+}
 function dashboard(){
-  const masuk=msgs.filter(m=>!m.me), hari=new Date().toDateString();
-  const judul=el('p','','SMS diterima: '+masuk.length+' · Hari ini: '+masuk.filter(m=>new Date(m.time).toDateString()===hari).length);
-  $('dash').replaceChildren(judul,...['Semua',...Object.keys(kunci),'Lainnya',...Object.keys(tipe)].map(k=>{
-    const t=el('button',pilih===k?'aktif':'');
-    t.append(el('b','',masuk.filter(m=>cocok(m,k)).length),(ikon[k]?ikon[k]+' ':'')+k);
-    t.style.background=tipe[k]?tipe[k][0]:warna[k];
-    t.onclick=()=>{pilih=k;view='pesan';draw()};
-    return t;
+  const masuk=msgs.filter(m=>!m.me);
+  const hari=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d});
+  const n=hari.map(d=>masuk.filter(m=>new Date(m.time).toDateString()===d.toDateString()).length);
+  const max=Math.max(1,...n);
+  const judul=el('p','','SMS diterima 7 hari terakhir: '+n.reduce((a,b)=>a+b,0));
+  const grafik=el('div','grafik');
+  grafik.append(...hari.map((d,i)=>{
+    const k=el('div','kolom'),batang=el('i','');
+    batang.style.height=(n[i]/max*160)+'px';
+    k.append(el('span','',n[i]),batang,el('small','',d.toLocaleDateString('id-ID',{weekday:'short'})));
+    return k;
   }));
+  $('dash').replaceChildren(judul,grafik,
+    ...urutan('Status follow-up',Object.values(kontak).map(k=>k.status).filter(Boolean)),
+    ...urutan('Pengirim tersering',masuk.map(m=>namaDari(m.from))),
+    ...urutan('Kategori saya',masuk.filter(m=>kategori[m.from]).map(m=>kategori[m.from])));
 }
 const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;if(x!==undefined)e.textContent=x;return e};
 const clock=t=>new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
 let view='pesan';
 const jadwal=ambil('jadwal',[]);
-const daftar={pesan:'💬 Pesan',dash:'📊 Dashboard',satu:'✉️ Kirim satuan',massal:'📣 Kirim massal',jadwal:'⏰ Pesan terjadwal'};
+const daftar={pesan:'Pesan',dash:'Dashboard',satu:'Kirim satuan',massal:'Kirim massal',jadwal:'⏰ Pesan terjadwal'};
 function atur(){
   const form=['satu','massal','jadwal'].includes(view);
   $('form').hidden=!form; $('dash').hidden=view!=='dash';
@@ -177,30 +282,44 @@ function gambar(){
   $('new').hidden=$('find').hidden=!!open;
   if(open) $('q').hidden=true;
   $('dash').hidden=!!open; dashboard();
-  $('title').textContent=open||'Pesan';
+  $('title').textContent=open?namaDari(open):'Pesan';
+  if(open) panelKontak(); else $('nm').dataset.dari='';
+  if($('kat').dataset.dari!==open){$('kat').dataset.dari=open;$('kat').value=kategori[open]||'';$('simpankat').textContent='Tandai'}
+  $('katlist').replaceChildren(...[...new Set(Object.values(kategori))].map(k=>{const o=el('option','');o.value=k;return o}));
   if(open){
     all.forEach(m=>{if(m.from===open)m.unread=false});
     seen[open]=Date.now();simpan('seen',seen);
     $('msgs').replaceChildren(...all.filter(m=>m.from===open).map(m=>{
       const b=el('div','b'+(m.me?' me':''),m.text);
-      b.append(el('small','',clock(m.time)+', SIM '+m.sim+({terkirim:' · ✅ Terkirim',gagal:' · ❌ Gagal',mengirim:' · ⏳ Mengirim'}[m.status]||'')));return b;
+      b.prepend(tombolOtp(m.text));
+      b.append(el('small','',clock(m.time)+', SIM '+m.sim+({terkirim:' · Terkirim',gagal:' · Gagal',mengirim:' · ⏳ Mengirim'}[m.status]||'')));return b;
     }));return;
   }
   const q=$('q').value.toLowerCase();
-  const last=new Map(all.filter(m=>cocok(m,pilih)&&(m.from+' '+m.text).toLowerCase().includes(q)).map(m=>[m.from,m]));
+  const last=new Map(all.filter(m=>cocok(m,pilih)&&(namaDari(m.from)+' '+m.from+' '+m.text).toLowerCase().includes(q)).map(m=>[m.from,m]));
   $('list').replaceChildren(...[...last.values()].sort((a,b)=>b.time-a.time).map(m=>{
     const n=all.filter(x=>x.from===m.from&&x.unread).length;
     const row=el('button','row'+(n?' un':'')),mid=el('div','mid'),end=el('div','end',clock(m.time));
-    mid.append(el('b','',m.from),el('p','',(m.me?'Anda: ':'')+m.text));
+    mid.append(el('b','',namaDari(m.from)),el('p','',(m.me?'Anda: ':'')+m.text));
+    mid.children[1].before(tombolOtp(m.text));
     if(n) end.append(document.createElement('br'),el('span','badge',n));
-    const av=el('div','av',ikon[jenis(m)]==='📦'?'👤':ikon[jenis(m)]);
+    const av=el('div','av',ikon[jenis(m)]===''?'':ikon[jenis(m)]);
     av.style.background=warna[jenis(m)];
-    if(!m.me){const g=el('span','tag',tipeDari(m));g.style.background=tipe[tipeDari(m)][0];mid.append(g)}
+    const label=kategori[m.from]||(m.me?'':tipeDari(m));
+    if(label) mid.append(el('span','tag',label));
+    if(info(m.from).status) mid.append(' ',el('span','tag',info(m.from).status));
     row.append(av,mid,end);
     row.onclick=()=>{open=m.from;draw();scrollTo(0,1e6)};
     return row;
   }));
 }
+$('simpankat').onclick=()=>{
+  const v=$('kat').value.trim();
+  if(v) kategori[open]=v; else delete kategori[open];
+  simpan('kategori',kategori);$('simpankat').textContent='Tersimpan';draw();
+};
+$('kat').oninput=()=>$('simpankat').textContent='Tandai';
+pasangCRM();
 $('back').onclick=()=>{open='';view='pesan';draw();scrollTo(0,0)};
 $('find').onclick=()=>{$('q').hidden=!$('q').hidden;$('q').value='';draw();$('q').focus()};
 $('q').oninput=draw;
@@ -219,13 +338,14 @@ $('kirim').onclick=async()=>{
   if(salah){$('info').textContent=salah;return}
   const sim=$('sim').value;
   if(view==='jadwal'){
-    nomor.forEach(to=>jadwal.push({to,text,time,sim}));simpan('jadwal',jadwal);
-    $('info').textContent='✅ Dijadwalkan. Biarkan halaman ini tetap terbuka.';
+    nomor.forEach(to=>jadwal.push({to,text:isiNama(text,to),time,sim}));simpan('jadwal',jadwal);
+    $('info').textContent='Dijadwalkan. Biarkan halaman ini tetap terbuka.';
   } else {
     $('kirim').disabled=true;
     let ok=0; const gagal=[];
     for(const to of nomor){
-      try{await api('/send',{to,text,sim});ok++}catch(x){gagal.push(to+' ('+x.message+')')}
+      if(view==='massal'&&berhenti(to)){gagal.push(to+' (sudah membalas STOP)');continue}
+      try{await api('/send',{to,text:isiNama(text,to),sim});ok++}catch(x){gagal.push(to+' ('+x.message+')')}
       $('info').textContent='Masuk antrean: '+ok+'/'+nomor.length;
       if(to!==nomor.at(-1)) await new Promise(r=>setTimeout(r,3000));
     }

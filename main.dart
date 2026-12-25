@@ -19,6 +19,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final to = TextEditingController(), text = TextEditingController();
+  final bot = TextEditingController(), chat = TextEditingController(), admin = TextEditingController();
   List sims = [], inbox = [];
   String token = '';
   int sim = 1, tab = 0;
@@ -120,6 +121,34 @@ class _HomeState extends State<Home> {
             label: const Text('Salin alamat web'),
             onPressed: () =>
                 copy('http://127.0.0.1:8080')),
+        const SizedBox(height: 24),
+        const Text('Bot Telegram'),
+        const SizedBox(height: 8),
+        TextField(controller: bot, obscureText: true, decoration: const InputDecoration(labelText: 'Token bot')),
+        const SizedBox(height: 8),
+        TextField(controller: chat, decoration: const InputDecoration(labelText: 'Chat ID')),
+        const SizedBox(height: 8),
+        TextField(
+            controller: admin,
+            decoration: const InputDecoration(
+                labelText: 'ID admin (pisah koma, kosong = semua boleh kirim)')),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+              child: FilledButton(
+                  onPressed: () => call('setBot',
+                      {'token': bot.text, 'chat': chat.text, 'admin': admin.text}),
+                  child: const Text('Simpan bot'))),
+          const SizedBox(width: 8),
+          Expanded(
+              child: OutlinedButton(
+                  onPressed: () async {
+                    final r = await gw.invokeMethod<String>(
+                        'testBot', {'token': bot.text, 'chat': chat.text});
+                    if (r != null) say(r);
+                  },
+                  child: const Text('Tes bot'))),
+        ]),
       ];
 
   List<Widget> compose() => [

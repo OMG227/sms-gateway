@@ -75,6 +75,8 @@ class GatewayService : Service() {
     companion object { var running = false }
     private var server: ServerSocket? = null
     private var fails = 0
+    private var wake: android.os.PowerManager.WakeLock? = null
+    private var batReceiver: android.content.BroadcastReceiver? = null
     private var lockedUntil = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -88,7 +90,23 @@ class GatewayService : Service() {
             .setContentText("127.0.0.1:8080").setSmallIcon(android.R.drawable.sym_action_email).build()
         startForeground(1, n)
         running = true
+        if (wake == null) wake = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "gw:bot").apply { acquire() }
+        if (batReceiver == null) {
+            batReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context, i: Intent) {
+                    when (i.action) {
+                        Intent.ACTION_BATTERY_LOW -> Bot.peringatan(ctx, "Baterai HP lemah, segera isi daya.")
+                        Intent.ACTION_POWER_DISCONNECTED -> Bot.peringatan(ctx, "Charger dicabut dari HP.")
+                    }
+                }
+            }
+            registerReceiver(batReceiver, android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_POWER_DISCONNECTED)
+            })
+        }
         if (server == null) {
+            Bot.start(applicationContext)
             try {
                 val s = ServerSocket(8080, 10, InetAddress.getByName("0.0.0.0"))
                 server = s
@@ -102,6 +120,11 @@ class GatewayService : Service() {
 
     override fun onDestroy() {
         running = false
+        Bot.stop()
+        batReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        batReceiver = null
+        wake?.release()
+        wake = null
         server?.close()
         server = null
         super.onDestroy()
@@ -168,5 +191,312 @@ class GatewayService : Service() {
             }
         } catch (e: Exception) { code = 400; res.put("error", e.message) }
         reply(code, "application/json", res.toString().toByteArray())
+    }
+}
+
+object Bot {
+    private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
+    fun save(c: Context, token: String, chat: String, admin: String) =
+        prefs(c).edit().putString("bot", token.trim()).putString("chat", chat.trim()).putString("admin", admin.trim()).remove("offset").apply()
+
+    private val otpKata = Regex("otp|kode|code|verifikasi|verification|pin\\b|passcode|security code|akses masuk|login code|cvv", RegexOption.IGNORE_CASE)
+    private val otpAngka = Regex("\\b(\\d{3}[- ]\\d{3}|\\d{4,8}|[A-Z0-9]{5,8})\\b")
+    // anti lolos: kalau kata sandi ada tapi pola angka di atas tidak kena, ambil deretan digit terpanjang di pesan
+    private fun otpDari(text: String): String? {
+        if (!otpKata.containsMatchIn(text)) return null
+        otpAngka.find(text)?.let { return it.value.replace(" ", "") }
+        return Regex("\\d{3,}").findAll(text).maxByOrNull { it.value.length }?.value
+    }
+    @Volatile private var gen = 0
+
+    fun stop() { gen++ }
+
+    fun start(c: Context) {
+        val g = ++gen
+        // perintah dan tombol
+        thread {
+            while (g == gen) try {
+                if (token(c).isEmpty()) { Thread.sleep(3000); continue }
+                val r = api(c, "getUpdates", JSONObject().put("offset", prefs(c).getLong("offset", 0)).put("timeout", 20))
+                val a = r.getJSONArray("result")
+                for (i in 0 until a.length()) {
+                    if (g != gen) break
+                    val u = a.getJSONObject(i)
+                    // simpan offset lebih dulu agar SMS tidak terkirim dua kali
+                    prefs(c).edit().putLong("offset", u.getLong("update_id") + 1).commit()
+                    try { handle(c, u) } catch (e: Exception) { say(c, "Gagal: ${e.message}") }
+                }
+            } catch (_: Exception) { Thread.sleep(5000) }
+        }
+        // laporan harian jam 23:59
+        thread {
+            var lapor = ""
+            while (g == gen) try {
+                Thread.sleep(30000)
+                val now = java.util.Calendar.getInstance()
+                val hhmm = "%02d:%02d".format(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
+                val tgl = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(now.time)
+                if (hhmm == "23:59" && lapor != tgl) { lapor = tgl; laporanHarian(c) }
+            } catch (_: Exception) {}
+        }
+        // peringatan WiFi terputus
+        thread {
+            var sebelumnya = ssid(c)
+            while (g == gen) try {
+                Thread.sleep(20000)
+                val now = ssid(c)
+                if (sebelumnya != "tidak terbaca" && now == "tidak terbaca") peringatan(c, "WiFi di HP terputus, web tidak bisa diakses.")
+                sebelumnya = now
+            } catch (_: Exception) {}
+        }
+        // live SMS
+        thread {
+            var last = System.currentTimeMillis()
+            while (g == gen) try {
+                Thread.sleep(4000)
+                val baru = Sms.inbox(c, 10).filter { (it["time"] as String).toLong() > last }.reversed()
+                for (m in baru) {
+                    if (prefs(c).getBoolean("autosim", false)) (m["sim"] as? Int)?.takeIf { it > 0 }?.let { Sms.setSim(c, it) }
+                    if (prefs(c).getBoolean("live", false)) kirimPesan(c, "SMS BARU", m)
+                    last = (m["time"] as String).toLong()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun token(c: Context) = prefs(c).getString("bot", "") ?: ""
+    private fun chat(c: Context) = prefs(c).getString("chat", "") ?: ""
+
+    private fun api(c: Context, method: String, body: JSONObject): JSONObject {
+        val h = URL("https://api.telegram.org/bot${token(c)}/$method").openConnection() as HttpURLConnection
+        h.connectTimeout = 10000
+        h.readTimeout = 30000
+        h.doOutput = true
+        h.setRequestProperty("Content-Type", "application/json")
+        h.outputStream.use { it.write(body.toString().toByteArray()) }
+        return JSONObject(h.inputStream.bufferedReader().use { it.readText() })
+    }
+
+    private fun say(c: Context, text: String, markup: JSONObject? = null) {
+        try {
+            val b = JSONObject().put("chat_id", chat(c)).put("text", text.take(4000))
+            if (markup != null) b.put("reply_markup", markup)
+            api(c, "sendMessage", b)
+        } catch (_: Exception) {}
+    }
+
+    private fun tombol(text: String, data: String) = JSONObject().put("text", text).put("callback_data", data)
+    private fun baris(vararg b: JSONObject) = JSONArray(b.toList())
+    private fun keyboard(vararg r: JSONArray) = JSONObject().put("inline_keyboard", JSONArray(r.toList()))
+
+    private fun seting(c: Context) {
+        val auto = prefs(c).getBoolean("autosim", false)
+        val sims = Sms.sims(c)
+        say(c, "Pengaturan\n\nSIM kirim sekarang: ${Sms.sim(c)}\nGanti SIM otomatis saat SMS masuk: ${if (auto) "AKTIF" else "mati"}", keyboard(
+            JSONArray(sims.map { tombol("SIM ${it["slot"]} (${it["name"]})", "pilihsim:${it["slot"]}") }),
+            baris(tombol(if (auto) "Ganti SIM otomatis: AKTIF" else "Ganti SIM otomatis: mati", "autosim")),
+            baris(tombol("Kembali ke menu", "menu"))))
+    }
+
+    private fun menu(c: Context) {
+        val live = if (prefs(c).getBoolean("live", false)) "Live SMS: ON" else "Live SMS: OFF"
+        say(c, "SMS Gateway", keyboard(
+            baris(tombol("SMS terbaru", "baru"), tombol("History", "history"), tombol("Cari SMS", "cari")),
+            baris(tombol("Kirim satuan", "satu"), tombol("Kirim bulk", "bulk")),
+            baris(tombol(live, "live"), tombol("Laporan hari ini", "laporan")),
+            baris(tombol("Export CSV", "export")),
+            baris(tombol("Status", "status"), tombol("Pengaturan", "seting"))))
+    }
+
+    private fun jam(ms: Long) = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.US).format(java.util.Date(ms))
+
+    private fun ssid(c: Context): String {
+        val w = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        val s = w.connectionInfo?.ssid?.trim('"') ?: ""
+        return if (s.isEmpty() || s.contains("unknown")) "tidak terbaca" else s
+    }
+
+    // 0895123456789 -> 0895XXXX789, nama pengirim dibiarkan
+    private fun samar(n: String): String {
+        val x = n.replace(Regex("^\\+62"), "0")
+        return if (x.length >= 8 && x.all { it.isDigit() }) x.take(4) + "XXXX" + x.takeLast(3) else x
+    }
+
+    private var namaBot = "" to ""
+
+    // [ Salin kode ] [ Bot SMS ]
+    private fun tombolPesan(c: Context, otp: String?): JSONObject? {
+        if (namaBot.first != token(c)) try {
+            namaBot = token(c) to api(c, "getMe", JSONObject()).getJSONObject("result").getString("username")
+        } catch (_: Exception) {}
+        val b = mutableListOf<JSONObject>()
+        if (otp != null) b.add(JSONObject().put("text", if (Regex("^\\d+$").matches(otp)) "OTP $otp" else "Kode $otp").put("copy_text", JSONObject().put("text", otp)))
+        if (namaBot.first == token(c)) b.add(JSONObject().put("text", "Bot SMS").put("url", "https://t.me/${namaBot.second}"))
+        return if (b.isEmpty()) null else keyboard(JSONArray(b.toList()))
+    }
+
+    private fun kirimPesan(c: Context, judul: String, m: Map<String, Any>) {
+        val text = m["text"] as String
+        val arah = if (m["me"] == true) "Ke" else "Dari"
+        val otp = otpDari(text)
+        val kartu = Sms.sims(c).firstOrNull { it["slot"] == m["sim"] }?.get("name") ?: "tidak diketahui"
+        say(c, listOf(
+            "━━━ $judul ━━━",
+            "SSID  : ${ssid(c)}",
+            "Waktu : ${jam((m["time"] as String).toLong())}",
+            "$arah  : ${samar(m["from"] as String)}",
+            "SIM   : ${m["sim"]} ($kartu)",
+            "",
+            "Pesan:",
+            text).joinToString("\n"),
+            tombolPesan(c, otp))
+    }
+
+    private const val TANYA_SATU = "Balas pesan ini: nomor|isi pesan"
+    private const val TANYA_BULK = "Balas pesan ini: nomor1,nomor2|isi pesan (maks. 50)"
+    private const val TANYA_CARI = "Balas pesan ini: kata kunci yang dicari"
+
+    private fun normNomor(n: String) = n.replace(Regex("[\\s-]"), "").replace(Regex("^\\+62"), "0")
+
+    // cek status kirim beberapa detik setelah bot mengirim SMS
+    private fun laporStatusKirim(c: Context, nomor: String, waktuKirim: Long) {
+        thread {
+            Thread.sleep(10000)
+            val m = Sms.history(c, 30).firstOrNull { it["me"] == true && (it["time"] as String).toLong() >= waktuKirim && normNomor(it["from"] as String) == normNomor(nomor) }
+            say(c, "Status kirim ke ${samar(nomor)}: " + when (m?.get("status")) {
+                "terkirim" -> "terkirim"
+                "gagal" -> "gagal, HP akan mencoba lagi"
+                "mengirim" -> "masih dikirim, cek lagi nanti"
+                else -> "belum ada laporan dari jaringan"
+            })
+        }
+    }
+
+    // /cari kata kunci
+    private fun cari(c: Context, q: String) {
+        if (q.isEmpty()) { say(c, "Format: /cari kata kunci"); return }
+        val hasil = Sms.history(c, 500).filter { (it["from"] as String).contains(q, true) || (it["text"] as String).contains(q, true) }.take(15)
+        say(c, if (hasil.isEmpty()) "Tidak ada SMS cocok \"$q\"" else hasil.joinToString("\n\n") {
+            "${jam((it["time"] as String).toLong())} ${if (it["me"] == true) "ke" else "dari"} ${samar(it["from"] as String)}\n${(it["text"] as String).take(150)}"
+        })
+    }
+
+    // laporan SMS masuk/terkirim/gagal hari ini
+    private fun laporanHarian(c: Context) {
+        val hariIni = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
+        val h = Sms.history(c, 1000).filter { jam((it["time"] as String).toLong()).startsWith(hariIni) }
+        say(c, "Laporan harian $hariIni\n\nSMS masuk : ${h.count { it["me"] != true }}\nTerkirim  : ${h.count { it["status"] == "terkirim" }}\nGagal     : ${h.count { it["status"] == "gagal" }}")
+    }
+
+    fun peringatan(c: Context, pesan: String) = say(c, "PERINGATAN: $pesan")
+
+    private fun adminList(c: Context) = (prefs(c).getString("admin", "") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    // daftar admin kosong = semua anggota grup boleh kirim
+    private fun isAdmin(c: Context, userId: Long) = adminList(c).let { it.isEmpty() || it.contains(userId.toString()) }
+
+    // dipanggil dari aplikasi (tombol "Tes bot"), pakai token/chat yang sedang diketik, belum tentu sudah disimpan
+    fun test(token: String, chat: String): String = try {
+        val h = URL("https://api.telegram.org/bot${token.trim()}/sendMessage").openConnection() as HttpURLConnection
+        h.connectTimeout = 8000; h.readTimeout = 8000; h.doOutput = true; h.requestMethod = "POST"
+        h.setRequestProperty("Content-Type", "application/json")
+        h.outputStream.use { it.write(JSONObject().put("chat_id", chat.trim()).put("text", "Tes koneksi SMS Gateway berhasil.").toString().toByteArray()) }
+        if (h.responseCode in 200..299) "Berhasil, cek pesan di grup Telegram" else {
+            val e = (h.errorStream ?: h.inputStream).bufferedReader().use { it.readText() }
+            "Gagal: " + (try { JSONObject(e).optString("description", e) } catch (_: Exception) { e })
+        }
+    } catch (e: Exception) { "Gagal: ${e.message}" }
+
+    // kirim file csv ke grup
+    private fun kirimFile(c: Context, namaFile: String, isi: ByteArray, caption: String) {
+        val bd = "gw" + System.currentTimeMillis()
+        val h = URL("https://api.telegram.org/bot${token(c)}/sendDocument").openConnection() as HttpURLConnection
+        h.doOutput = true; h.requestMethod = "POST"
+        h.setRequestProperty("Content-Type", "multipart/form-data; boundary=$bd")
+        h.outputStream.use { out ->
+            fun field(n: String, v: String) = out.write("--$bd\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray())
+            field("chat_id", chat(c)); field("caption", caption)
+            out.write("--$bd\r\nContent-Disposition: form-data; name=\"document\"; filename=\"$namaFile\"\r\nContent-Type: text/csv\r\n\r\n".toByteArray())
+            out.write(isi)
+            out.write("\r\n--$bd--\r\n".toByteArray())
+        }
+        h.inputStream.use { it.readBytes() }
+    }
+
+    private fun csvHistory(c: Context): ByteArray {
+        fun esc(x: String) = "\"" + x.replace("\"", "\"\"") + "\""
+        val sb = StringBuilder("\uFEFFWaktu,Arah,Nomor,SIM,Status,Pesan\n")
+        for (m in Sms.history(c, 1000)) sb.append(esc(jam((m["time"] as String).toLong()))).append(",")
+            .append(if (m["me"] == true) "Keluar" else "Masuk").append(",")
+            .append(esc(samar(m["from"] as String))).append(",").append(m["sim"]).append(",")
+            .append(esc(m["status"] as? String ?: "")).append(",").append(esc(m["text"] as String)).append("\n")
+        return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private var pendingBulk: Triple<List<String>, String, Int>? = null
+
+    private fun kirimBanyak(c: Context, nomor: List<String>, isi: String, sim: Int) {
+        var ok = 0
+        val waktuKirim = System.currentTimeMillis()
+        for ((i, n) in nomor.withIndex()) {
+            try { Sms.send(c, n, isi, sim); ok++; laporStatusKirim(c, n, waktuKirim) } catch (e: Exception) { say(c, "$n gagal: ${e.message}") }
+            if (i < nomor.size - 1) Thread.sleep(3000)
+        }
+        say(c, "Masuk antrean: $ok/${nomor.size}\nJam: ${jam(waktuKirim)}")
+    }
+
+    private fun handle(c: Context, u: JSONObject) {
+        val cb = u.optJSONObject("callback_query")
+        val msg = cb?.optJSONObject("message") ?: u.optJSONObject("message") ?: return
+        // hanya chat id yang didaftarkan
+        if (msg.getJSONObject("chat").getLong("id").toString() != chat(c)) return
+        if (cb != null) {
+            api(c, "answerCallbackQuery", JSONObject().put("callback_query_id", cb.getString("id")))
+            val tanya = JSONObject().put("force_reply", true)
+            when (cb.getString("data")) {
+                "baru" -> Sms.inbox(c, 5).reversed().forEach { kirimPesan(c, "SMS MASUK", it) }
+                "history" -> say(c, Sms.history(c, 15).joinToString("\n\n") {
+                    "${jam((it["time"] as String).toLong())} ${if (it["me"] == true) "ke" else "dari"} ${samar(it["from"] as String)}\n${(it["text"] as String).take(150)}"
+                }.ifEmpty { "Belum ada SMS" })
+                "satu" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) say(c, TANYA_SATU, tanya) else say(c, "Hanya admin yang boleh mengirim SMS.")
+                "bulk" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) say(c, TANYA_BULK, tanya) else say(c, "Hanya admin yang boleh mengirim SMS.")
+                "bulkkirim" -> pendingBulk?.let { (n, t, s) -> pendingBulk = null; kirimBanyak(c, n, t, s) } ?: say(c, "Tidak ada kiriman bulk yang tertunda.")
+                "bulkbatal" -> { pendingBulk = null; say(c, "Kirim bulk dibatalkan.") }
+                "export" -> try { kirimFile(c, "history.csv", csvHistory(c), "Riwayat SMS") } catch (e: Exception) { say(c, "Gagal export: ${e.message}") }
+                "cari" -> say(c, TANYA_CARI, tanya)
+                "laporan" -> laporanHarian(c)
+                "live" -> { prefs(c).edit().putBoolean("live", !prefs(c).getBoolean("live", false)).apply(); menu(c) }
+                "menu" -> menu(c)
+                "status" -> say(c, "Server aktif\nSSID: ${ssid(c)}\nJam: ${jam(System.currentTimeMillis())}\nSIM kirim: ${Sms.sim(c)}")
+                "seting" -> seting(c)
+                "autosim" -> { prefs(c).edit().putBoolean("autosim", !prefs(c).getBoolean("autosim", false)).apply(); seting(c) }
+                else -> if (cb.getString("data").startsWith("pilihsim")) {
+                    Sms.setSim(c, cb.getString("data").substringAfter(":").toInt()); seting(c)
+                }
+            }
+            return
+        }
+        val text = msg.optString("text")
+        val asal = msg.optJSONObject("reply_to_message")?.optString("text")
+        if (asal == TANYA_CARI) { cari(c, text.trim()); return }
+        if (asal != TANYA_SATU && asal != TANYA_BULK) {
+            when {
+                text.startsWith("/cari") -> cari(c, text.removePrefix("/cari").trim())
+                text.startsWith("/") -> menu(c)
+            }
+            return
+        }
+        val pengirimId = msg.optJSONObject("from")?.optLong("id") ?: -1L
+        if (!isAdmin(c, pengirimId)) { say(c, "Hanya admin yang boleh mengirim SMS."); return }
+        val nomor = text.substringBefore("|", "").split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val isi = text.substringAfter("|", "").trim()
+        require(nomor.isNotEmpty() && isi.isNotEmpty()) { "Format: nomor|isi pesan" }
+        val batasBulk = if (adminList(c).isEmpty()) 50 else 10000 // admin terdaftar -> bulk sepuasnya
+        require(nomor.size <= if (asal == TANYA_SATU) 1 else batasBulk) { "Nomor terlalu banyak" }
+        if (asal == TANYA_SATU) kirimBanyak(c, nomor, isi, Sms.sim(c))
+        else {
+            pendingBulk = Triple(nomor, isi, Sms.sim(c))
+            say(c, "Kirim ke ${nomor.size} nomor berikut?\n\nIsi: ${isi.take(300)}", keyboard(baris(tombol("Kirim", "bulkkirim"), tombol("Batal", "bulkbatal"))))
+        }
     }
 }
