@@ -109,6 +109,8 @@ body{zoom:1.12}
 #new{width:auto;height:48px;padding:0 24px;border-radius:24px;font-size:15px;font-weight:600;box-shadow:0 3px 10px #0003}
 header{gap:6px}
 header button,header select{padding:8px 7px;font-size:14px}
+#bot{display:grid;gap:10px;padding:12px}
+#bot[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -137,6 +139,15 @@ header button,header select{padding:8px 7px;font-size:14px}
   <div id="antre"></div>
 </div>
 <div id="dash"></div>
+<div id="bot" hidden>
+  <input id="btoken" type="password" autocomplete="off" placeholder="Token bot" aria-label="Token bot">
+  <button id="blihat">Lihat token</button>
+  <input id="bchat" placeholder="Chat ID" aria-label="Chat ID">
+  <input id="badmin" placeholder="ID admin (pisah koma)" aria-label="ID admin">
+  <button id="bsimpan" class="pri">Simpan bot</button>
+  <button id="btes">Tes bot</button>
+  <p id="binfo" role="status"></p>
+</div>
 <div id="list"></div>
 <button id="new" aria-label="Pesan baru">Kirim pesan</button>
 <div id="chat" hidden>
@@ -269,10 +280,10 @@ const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;if(x!==undefi
 const clock=t=>new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
 let view='pesan';
 const jadwal=ambil('jadwal',[]);
-const daftar={pesan:'Pesan',dash:'Dashboard',satu:'Kirim satuan',massal:'Kirim massal',jadwal:'⏰ Pesan terjadwal'};
+const daftar={pesan:'Pesan',dash:'Dashboard',satu:'Kirim satuan',massal:'Kirim massal',jadwal:'⏰ Pesan terjadwal',bot:'Bot Telegram'};
 function atur(){
   const form=['satu','massal','jadwal'].includes(view);
-  $('form').hidden=!form; $('dash').hidden=view!=='dash';
+  $('form').hidden=!form; $('dash').hidden=view!=='dash'; $('bot').hidden=view!=='bot';
   if(view!=='pesan'){$('list').hidden=$('new').hidden=$('find').hidden=$('q').hidden=true;$('title').textContent=daftar[view]}
   $('nomor').placeholder=view==='massal'?'Banyak nomor, satu per baris (maks. 50)':'Nomor tujuan';
   $('waktu').hidden=$('antre').hidden=view!=='jadwal';
@@ -329,7 +340,7 @@ $('find').onclick=()=>{$('q').hidden=!$('q').hidden;$('q').value='';draw();$('q'
 $('q').oninput=draw;
 $('new').onclick=()=>{view='satu';draw()};
 $('mode').onclick=()=>{const r=document.documentElement,gelap=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;r.dataset.theme=gelap?'light':'dark'};
-$('menu').replaceChildren(...Object.keys(daftar).map(k=>{const b=el('button','',daftar[k]);b.onclick=()=>{view=k;open='';pilih='Semua';$('laci').hidden=true;$('info').textContent='';draw()};return b}));
+$('menu').replaceChildren(...Object.keys(daftar).map(k=>{const b=el('button','',daftar[k]);b.onclick=()=>{view=k;open='';pilih='Semua';$('laci').hidden=true;$('info').textContent='';draw();if(k==='bot')muatBot()};return b}));
 $('titik').onclick=()=>$('laci').hidden=false;
 $('laci').onclick=e=>{if(e.target===$('laci'))$('laci').hidden=true};
 $('kirim').onclick=async()=>{
@@ -375,12 +386,39 @@ $('send').onclick=async()=>{
   catch(x){alert(x.message)}
   $('send').disabled=false;
 };
-$('login').onsubmit=async e=>{
-  e.preventDefault(); token=$('code').value.toUpperCase();
-  try{suara=new AudioContext()}catch{}
-  try{await load();$('login').hidden=true;$('app').hidden=false;setInterval(()=>{if(!document.hidden) load().catch(()=>{})},8000)}
-  catch(x){token='';$('err').textContent=x.message}
+const isiBot=()=>({bot:$('btoken').value.trim(),chat:$('bchat').value.trim(),admin:$('badmin').value.trim()});
+async function aksiBot(f){
+  $('binfo').textContent='Memproses...'; $('bsimpan').disabled=$('btes').disabled=true;
+  try{$('binfo').textContent=await f()}catch(x){$('binfo').textContent=x.message}
+  $('bsimpan').disabled=$('btes').disabled=false;
+}
+const muatBot=()=>aksiBot(async()=>{
+  const j=await api('/bot',{});
+  $('btoken').value=j.bot;$('bchat').value=j.chat;$('badmin').value=j.admin;return '';
+});
+$('bsimpan').onclick=()=>aksiBot(async()=>(await api('/bot/simpan',isiBot())).status);
+$('btes').onclick=()=>aksiBot(async()=>(await api('/bot/tes',isiBot())).status);
+$('blihat').onclick=()=>{
+  const tutup=$('btoken').type==='password';
+  $('btoken').type=tutup?'text':'password'; $('blihat').textContent=tutup?'Tutup token':'Lihat token';
 };
+let pewaktu;
+async function masuk(kode){
+  token=kode;
+  try{
+    await load(); simpan('token',token); $('login').hidden=true; $('app').hidden=false;
+    pewaktu||=setInterval(()=>{if(!document.hidden) load().catch(()=>{})},8000);
+  }catch(x){
+    token=''; if(x.message==='token salah') simpan('token','');
+    $('login').hidden=false; $('err').textContent=x.message;
+  }
+}
+$('login').onsubmit=e=>{
+  e.preventDefault(); try{suara=new AudioContext()}catch{}
+  masuk($('code').value.toUpperCase());
+};
+if(ambil('token','')){$('login').hidden=true;masuk(ambil('token',''))}
+addEventListener('click',()=>{try{suara||=new AudioContext();suara.resume()}catch{}},{once:true});
 </script>
 </body>
 </html>

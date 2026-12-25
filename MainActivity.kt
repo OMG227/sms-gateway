@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private var tab = 0
     private var tujuan = ""
     private var draf = ""
+    private var lihatToken = false
     private var inboxBox: LinearLayout? = null
     private var inboxLama: List<Map<String, Any>>? = null
 
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        lihatToken = false
         handler.removeCallbacks(segarkan)
         super.onPause()
     }
@@ -151,7 +153,9 @@ class MainActivity : Activity() {
         })
         pilihSim()
         val token = Sms.token(this)
-        tombol("Salin token: $token") { salin(token) }
+        label("Token web: " + if (lihatToken) token else "••••••")
+        tombol(if (lihatToken) "Tutup token" else "Lihat token") { lihatToken = !lihatToken; buka(0) }
+        tombol("Salin token") { salin(token) }
         tombol("Ganti token") { Sms.newToken(this); say("Token diganti. Login ulang di web"); buka(0) }
         tombol("Salin alamat web") { salin("http://127.0.0.1:8080") }
 
@@ -159,6 +163,13 @@ class MainActivity : Activity() {
         val p = getSharedPreferences("gw", MODE_PRIVATE)
         val bot = isian("Token bot", p.getString("bot", "") ?: "",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        var lihatBot = false
+        lateinit var mata: Button
+        mata = tombol("Lihat token bot") {
+            lihatBot = !lihatBot
+            bot.transformationMethod = if (lihatBot) null else android.text.method.PasswordTransformationMethod.getInstance()
+            mata.text = if (lihatBot) "Tutup token bot" else "Lihat token bot"
+        }
         val chat = isian("Chat ID", p.getString("chat", "") ?: "")
         val admin = isian("ID admin (pisah koma, kosong = semua)", p.getString("admin", "") ?: "")
         tombol("Simpan bot") {

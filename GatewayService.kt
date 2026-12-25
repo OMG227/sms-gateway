@@ -230,6 +230,12 @@ class GatewayService : Service() {
                 "/sims" -> res.put("sims", JSONArray(Sms.sims(this).map { JSONObject(it) }))
                 "/crashlog" -> res.put("log", Crash.baca(this))
                 "/crashlog/hapus" -> { Crash.hapus(this); res.put("status", "terhapus") }
+                "/bot" -> Bot.config(this).let { b -> b.keys().forEach { k -> res.put(k, b.get(k)) } }
+                "/bot/simpan" -> {
+                    Bot.save(this, q["bot"] ?: "", q["chat"] ?: "", q["admin"] ?: "")
+                    res.put("status", "Tersimpan. Tunggu sampai 1 menit, lalu kirim /menu")
+                }
+                "/bot/tes" -> res.put("status", Bot.test(q["bot"] ?: "", q["chat"] ?: ""))
                 "/inbox" -> res.put("inbox", JSONArray(Sms.inbox(this, q["limit"]?.toInt() ?: 20).map { JSONObject(it) }))
                 "/send" -> {
                     Sms.send(this, q["to"] ?: "", q["text"] ?: "", q["sim"]?.toInt() ?: Sms.sim(this))
@@ -244,8 +250,15 @@ class GatewayService : Service() {
 
 object Bot {
     private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
-    fun save(c: Context, token: String, chat: String, admin: String) =
-        prefs(c).edit().putString("bot", token.trim()).putString("chat", chat.trim()).putString("admin", admin.trim()).remove("offset").apply()
+    // offset hanya direset kalau token bot diganti, supaya perintah lama tidak diproses ulang
+    fun save(c: Context, token: String, chat: String, admin: String) {
+        val e = prefs(c).edit()
+        if (token.trim() != token(c)) e.remove("offset")
+        e.putString("bot", token.trim()).putString("chat", chat.trim()).putString("admin", admin.trim()).apply()
+    }
+
+    fun config(c: Context): JSONObject = JSONObject().put("bot", token(c)).put("chat", chat(c))
+        .put("admin", prefs(c).getString("admin", "") ?: "")
 
     private val otpKata = Regex("otp|kode|code|verifikasi|verification|pin\\b|passcode|security code|akses masuk|login code|cvv", RegexOption.IGNORE_CASE)
     private val otpAngka = Regex("\\b(\\d{3}[- ]\\d{3}|\\d{4,8}|[A-Z0-9]{5,8})\\b")
@@ -275,14 +288,16 @@ object Bot {
         liteThread("gw-poll") {
             while (g == gen) try {
                 if (token(c).isEmpty()) { Thread.sleep(10000); continue }
+                val dipakai = token(c)
                 val r = api(c, "getUpdates", JSONObject().put("offset", prefs(c).getLong("offset", 0)).put("timeout", 50))
                 val a = r.getJSONArray("result")
+                if (dipakai != token(c)) continue
                 for (i in 0 until a.length()) {
                     if (g != gen) break
                     val u = a.getJSONObject(i)
                     // simpan offset lebih dulu agar SMS tidak terkirim dua kali
                     prefs(c).edit().putLong("offset", u.getLong("update_id") + 1).commit()
-                    try { handle(c, u) } catch (e: Throwable) { say(c, "Gagal: ${e.message ?: e.javaClass.simpleName}") }
+                    try { handle(c, u) } catch (e: Throwable) { tampil(c, "Gagal: ${e.message ?: e.javaClass.simpleName}") }
                 }
             } catch (_: Throwable) { Thread.sleep(5000) }
         }
@@ -336,12 +351,52 @@ object Bot {
         return JSONObject(h.inputStream.bufferedReader().use { it.readText() })
     }
 
-    private fun say(c: Context, text: String, markup: JSONObject? = null) {
+    private fun say(c: Context, text: String, markup: JSONObject? = null): Long? = try {
+        val b = JSONObject().put("chat_id", chat(c)).put("text", text.take(4000))
+        if (markup != null) b.put("reply_markup", markup)
+        api(c, "sendMessage", b).getJSONObject("result").getLong("message_id")
+    } catch (_: Throwable) { null }
+
+    // pesan menu/hasil dicatat supaya bisa dihapus saat tombol berikutnya ditekan
+    private fun catat(c: Context, id: Long?) {
+        if (id == null) return
+        val lama = prefs(c).getString("layar", "") ?: ""
+        prefs(c).edit().putString("layar", (lama.split(",").filter { it.isNotEmpty() } + id.toString()).takeLast(100).joinToString(",")).apply()
+    }
+
+    private fun kembali() = keyboard(baris(tombol("⬅️ Menu", "menu")))
+
+    private fun bar(persen: Int) = "⏳ Sedang memuat menu...\n" + "█".repeat(persen / 10) + "░".repeat(10 - persen / 10) + " $persen%"
+
+    private fun ubah(c: Context, id: Long, text: String, markup: JSONObject? = null) {
+        val b = JSONObject().put("chat_id", chat(c)).put("message_id", id).put("text", text.take(4000))
+        if (markup != null) b.put("reply_markup", markup)
+        api(c, "editMessageText", b)
+    }
+
+    // animasi memuat di satu pesan, lalu pesan itu diubah jadi isi menu
+    private fun tampil(c: Context, text: String, markup: JSONObject? = kembali()) {
+        // kotak balasan (force_reply) tidak bisa dipasang lewat edit, jadi dikirim langsung
+        if (markup?.has("force_reply") == true) { catat(c, say(c, text, markup)); return }
+        val id = say(c, bar(10))
+        if (id == null) { catat(c, say(c, text, markup)); return }
+        catat(c, id)
         try {
-            val b = JSONObject().put("chat_id", chat(c)).put("text", text.take(4000))
-            if (markup != null) b.put("reply_markup", markup)
-            api(c, "sendMessage", b)
-        } catch (_: Throwable) {}
+            for (p in intArrayOf(50, 100)) { Thread.sleep(300); ubah(c, id, bar(p)) }
+            ubah(c, id, text, markup)
+        } catch (_: Throwable) { catat(c, say(c, text, markup)) }
+    }
+
+    private fun hapus(c: Context, vararg tambahan: Long) {
+        val ids = ((prefs(c).getString("layar", "") ?: "").split(",").mapNotNull { it.toLongOrNull() }).distinct()
+        prefs(c).edit().remove("layar").apply()
+        // satu per satu: pesan milik user hanya bisa dihapus kalau bot jadi admin grup
+        tambahan.forEach {
+            try { api(c, "deleteMessage", JSONObject().put("chat_id", chat(c)).put("message_id", it)) } catch (_: Throwable) {}
+        }
+        ids.chunked(100).forEach {
+            try { api(c, "deleteMessages", JSONObject().put("chat_id", chat(c)).put("message_ids", JSONArray(it))) } catch (_: Throwable) {}
+        }
     }
 
     private fun tombol(text: String, data: String) = JSONObject().put("text", text).put("callback_data", data)
@@ -351,20 +406,20 @@ object Bot {
     private fun seting(c: Context) {
         val auto = prefs(c).getBoolean("autosim", false)
         val sims = Sms.sims(c)
-        say(c, "Pengaturan\n\nSIM kirim sekarang: ${Sms.sim(c)}\nGanti SIM otomatis saat SMS masuk: ${if (auto) "AKTIF" else "mati"}", keyboard(
+        tampil(c, "⚙️ Pengaturan\n\nSIM kirim sekarang: ${Sms.sim(c)}\nGanti SIM otomatis saat SMS masuk: ${if (auto) "AKTIF" else "mati"}", keyboard(
             JSONArray(sims.map { tombol("SIM ${it["slot"]} (${it["name"]})", "pilihsim:${it["slot"]}") }),
             baris(tombol(if (auto) "Ganti SIM otomatis: AKTIF" else "Ganti SIM otomatis: mati", "autosim")),
-            baris(tombol("Kembali ke menu", "menu"))))
+            baris(tombol("⬅️ Menu", "menu"))))
     }
 
     private fun menu(c: Context) {
-        val live = if (prefs(c).getBoolean("live", false)) "Live SMS: ON" else "Live SMS: OFF"
-        say(c, "SMS Gateway", keyboard(
-            baris(tombol("SMS terbaru", "baru"), tombol("History", "history"), tombol("Cari SMS", "cari")),
-            baris(tombol("Kirim satuan", "satu"), tombol("Kirim bulk", "bulk")),
-            baris(tombol(live, "live"), tombol("Laporan hari ini", "laporan")),
-            baris(tombol("Export CSV", "export")),
-            baris(tombol("Status", "status"), tombol("Pengaturan", "seting"))))
+        val live = if (prefs(c).getBoolean("live", false)) "🔔 Live SMS: ON" else "🔕 Live SMS: OFF"
+        tampil(c, "📱 SMS GATEWAY\n━━━━━━━━━━━━━━\n🟢 Server aktif\n📶 SSID : ${ssid(c)}\n💳 SIM kirim : ${Sms.sim(c)}\n\nPilih menu:", keyboard(
+            baris(tombol("📩 SMS terbaru", "baru"), tombol("🗂 History", "history")),
+            baris(tombol("🔍 Cari SMS", "cari"), tombol("📊 Laporan", "laporan")),
+            baris(tombol("✉️ Kirim satuan", "satu"), tombol("📨 Kirim bulk", "bulk")),
+            baris(tombol(live, "live"), tombol("📄 Export CSV", "export")),
+            baris(tombol("ℹ️ Status", "status"), tombol("⚙️ Pengaturan", "seting"))))
     }
 
     private fun jam(ms: Long) = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.US).format(java.util.Date(ms))
@@ -395,12 +450,12 @@ object Bot {
         return if (b.isEmpty()) null else keyboard(JSONArray(b.toList()))
     }
 
-    private fun kirimPesan(c: Context, judul: String, m: Map<String, Any>) {
+    private fun kirimPesan(c: Context, judul: String, m: Map<String, Any>, layar: Boolean = false) {
         val text = m["text"] as String
         val arah = if (m["me"] == true) "Ke" else "Dari"
         val otp = otpDari(text)
         val kartu = Sms.sims(c).firstOrNull { it["slot"] == m["sim"] }?.get("name") ?: "tidak diketahui"
-        say(c, listOf(
+        val id = say(c, listOf(
             "━━━ $judul ━━━",
             "SSID  : ${ssid(c)}",
             "Waktu : ${jam((m["time"] as String).toLong())}",
@@ -410,11 +465,12 @@ object Bot {
             "Pesan:",
             text).joinToString("\n"),
             tombolPesan(c, otp))
+        if (layar) catat(c, id)
     }
 
-    private const val TANYA_SATU = "Balas pesan ini: nomor|isi pesan"
-    private const val TANYA_BULK = "Balas pesan ini: nomor1,nomor2|isi pesan (maks. 50)"
-    private const val TANYA_CARI = "Balas pesan ini: kata kunci yang dicari"
+    private const val TANYA_SATU = "✉️ Balas pesan ini: nomor|isi pesan"
+    private const val TANYA_BULK = "📨 Balas pesan ini: nomor1,nomor2|isi pesan (maks. 50)"
+    private const val TANYA_CARI = "🔍 Balas pesan ini: kata kunci yang dicari"
 
     private fun normNomor(n: String) = n.replace(Regex("[\\s-]"), "").replace(Regex("^\\+62"), "0")
 
@@ -434,21 +490,23 @@ object Bot {
 
     // /cari kata kunci
     private fun cari(c: Context, q: String) {
-        if (q.isEmpty()) { say(c, "Format: /cari kata kunci"); return }
+        if (q.isEmpty()) { tampil(c, "Format: /cari kata kunci"); return }
         val hasil = Sms.history(c, 500).filter { (it["from"] as String).contains(q, true) || (it["text"] as String).contains(q, true) }.take(15)
-        say(c, if (hasil.isEmpty()) "Tidak ada SMS cocok \"$q\"" else hasil.joinToString("\n\n") {
+        tampil(c, if (hasil.isEmpty()) "Tidak ada SMS cocok \"$q\"" else hasil.joinToString("\n\n") {
             "${jam((it["time"] as String).toLong())} ${if (it["me"] == true) "ke" else "dari"} ${samar(it["from"] as String)}\n${(it["text"] as String).take(150)}"
         })
     }
 
     // laporan SMS masuk/terkirim/gagal hari ini
-    private fun laporanHarian(c: Context) {
+    private fun laporanHarian(c: Context, layar: Boolean = false) {
         val hariIni = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
         val h = Sms.history(c, 1000).filter { jam((it["time"] as String).toLong()).startsWith(hariIni) }
-        say(c, "Laporan harian $hariIni\n\nSMS masuk : ${h.count { it["me"] != true }}\nTerkirim  : ${h.count { it["status"] == "terkirim" }}\nGagal     : ${h.count { it["status"] == "gagal" }}")
+        val isi = "📊 Laporan harian $hariIni\n\nSMS masuk : ${h.count { it["me"] != true }}\nTerkirim  : ${h.count { it["status"] == "terkirim" }}\nGagal     : ${h.count { it["status"] == "gagal" }}"
+        if (layar) tampil(c, isi) else say(c, isi)
     }
 
-    fun peringatan(c: Context, pesan: String) = say(c, "PERINGATAN: $pesan")
+    // dipanggil dari receiver (main thread), jadi jaringan harus di thread lain
+    fun peringatan(c: Context, pesan: String) = liteThread("gw-warn") { say(c, "⚠️ PERINGATAN: $pesan") }
 
     private fun adminList(c: Context) = (prefs(c).getString("admin", "") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
     // daftar admin kosong = semua anggota grup boleh kirim
@@ -501,7 +559,7 @@ object Bot {
             try { Sms.send(c, n, isi, sim); ok++; laporStatusKirim(c, n, waktuKirim) } catch (e: Throwable) { say(c, "$n gagal: ${e.message ?: e.javaClass.simpleName}") }
             if (i < nomor.size - 1) Thread.sleep(3000)
         }
-        say(c, "Masuk antrean: $ok/${nomor.size}\nJam: ${jam(waktuKirim)}")
+        say(c, "Masuk antrean: $ok/${nomor.size}\nJam: ${jam(waktuKirim)}", kembali())
     }
 
     private fun handle(c: Context, u: JSONObject) {
@@ -512,21 +570,28 @@ object Bot {
         if (cb != null) {
             api(c, "answerCallbackQuery", JSONObject().put("callback_query_id", cb.getString("id")))
             val tanya = JSONObject().put("force_reply", true)
+            hapus(c, msg.getLong("message_id"))
             when (cb.getString("data")) {
-                "baru" -> Sms.inbox(c, 5).reversed().forEach { kirimPesan(c, "SMS MASUK", it) }
-                "history" -> say(c, Sms.history(c, 15).joinToString("\n\n") {
+                "baru" -> {
+                    Sms.inbox(c, 5).reversed().forEach { kirimPesan(c, "SMS MASUK", it, true) }
+                    tampil(c, "📩 5 SMS terbaru")
+                }
+                "history" -> tampil(c, Sms.history(c, 15).joinToString("\n\n") {
                     "${jam((it["time"] as String).toLong())} ${if (it["me"] == true) "ke" else "dari"} ${samar(it["from"] as String)}\n${(it["text"] as String).take(150)}"
-                }.ifEmpty { "Belum ada SMS" })
-                "satu" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) say(c, TANYA_SATU, tanya) else say(c, "Hanya admin yang boleh mengirim SMS.")
-                "bulk" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) say(c, TANYA_BULK, tanya) else say(c, "Hanya admin yang boleh mengirim SMS.")
-                "bulkkirim" -> pendingBulk?.let { (n, t, s) -> pendingBulk = null; kirimBanyak(c, n, t, s) } ?: say(c, "Tidak ada kiriman bulk yang tertunda.")
-                "bulkbatal" -> { pendingBulk = null; say(c, "Kirim bulk dibatalkan.") }
-                "export" -> try { kirimFile(c, "history.csv", csvHistory(c), "Riwayat SMS") } catch (e: Throwable) { say(c, "Gagal export: ${e.message ?: e.javaClass.simpleName}") }
-                "cari" -> say(c, TANYA_CARI, tanya)
-                "laporan" -> laporanHarian(c)
+                }.ifEmpty { "📭 Belum ada SMS" }.let { "🗂 HISTORY SMS\n━━━━━━━━━━━━━━\n$it" })
+                "satu" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) tampil(c, TANYA_SATU, tanya) else tampil(c, "Hanya admin yang boleh mengirim SMS.")
+                "bulk" -> if (isAdmin(c, cb.getJSONObject("from").getLong("id"))) tampil(c, TANYA_BULK, tanya) else tampil(c, "Hanya admin yang boleh mengirim SMS.")
+                "bulkkirim" -> pendingBulk?.let { (n, t, s) -> pendingBulk = null; kirimBanyak(c, n, t, s) } ?: tampil(c, "Tidak ada kiriman bulk yang tertunda.")
+                "bulkbatal" -> { pendingBulk = null; tampil(c, "Kirim bulk dibatalkan.") }
+                "export" -> try {
+                    kirimFile(c, "history.csv", csvHistory(c), "Riwayat SMS")
+                    tampil(c, "📄 File terkirim")
+                } catch (e: Throwable) { tampil(c, "Gagal export: ${e.message ?: e.javaClass.simpleName}") }
+                "cari" -> tampil(c, TANYA_CARI, tanya)
+                "laporan" -> laporanHarian(c, true)
                 "live" -> { prefs(c).edit().putBoolean("live", !prefs(c).getBoolean("live", false)).apply(); menu(c) }
                 "menu" -> menu(c)
-                "status" -> say(c, "Server aktif\nSSID: ${ssid(c)}\nJam: ${jam(System.currentTimeMillis())}\nSIM kirim: ${Sms.sim(c)}")
+                "status" -> tampil(c, "ℹ️ STATUS\n━━━━━━━━━━━━━━\n🟢 Server aktif\n📶 SSID: ${ssid(c)}\n🕒 Jam: ${jam(System.currentTimeMillis())}\n💳 SIM kirim: ${Sms.sim(c)}")
                 "seting" -> seting(c)
                 "autosim" -> { prefs(c).edit().putBoolean("autosim", !prefs(c).getBoolean("autosim", false)).apply(); seting(c) }
                 else -> if (cb.getString("data").startsWith("pilihsim")) {
@@ -537,14 +602,16 @@ object Bot {
         }
         val text = msg.optString("text")
         val asal = msg.optJSONObject("reply_to_message")?.optString("text")
-        if (asal == TANYA_CARI) { cari(c, text.trim()); return }
+        val idPesan = msg.getLong("message_id")
+        if (asal == TANYA_CARI) { hapus(c, idPesan); cari(c, text.trim()); return }
         if (asal != TANYA_SATU && asal != TANYA_BULK) {
             when {
-                text.startsWith("/cari") -> cari(c, text.removePrefix("/cari").trim())
-                text.startsWith("/") -> menu(c)
+                text.startsWith("/cari") -> { hapus(c, idPesan); cari(c, text.removePrefix("/cari").trim()) }
+                text.startsWith("/") -> { hapus(c, idPesan); menu(c) }
             }
             return
         }
+        hapus(c, idPesan)
         val pengirimId = msg.optJSONObject("from")?.optLong("id") ?: -1L
         if (!isAdmin(c, pengirimId)) { say(c, "Hanya admin yang boleh mengirim SMS."); return }
         val nomor = text.substringBefore("|", "").split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -555,7 +622,7 @@ object Bot {
         if (asal == TANYA_SATU) kirimBanyak(c, nomor, isi, Sms.sim(c))
         else {
             pendingBulk = Triple(nomor, isi, Sms.sim(c))
-            say(c, "Kirim ke ${nomor.size} nomor berikut?\n\nIsi: ${isi.take(300)}", keyboard(baris(tombol("Kirim", "bulkkirim"), tombol("Batal", "bulkbatal"))))
+            tampil(c, "Kirim ke ${nomor.size} nomor berikut?\n\nIsi: ${isi.take(300)}", keyboard(baris(tombol("Kirim", "bulkkirim"), tombol("Batal", "bulkbatal"))))
         }
     }
 }
