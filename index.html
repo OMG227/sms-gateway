@@ -143,6 +143,7 @@ header button,header select{padding:8px 7px;font-size:14px}
   <input id="btoken" type="password" autocomplete="off" placeholder="Token bot" aria-label="Token bot">
   <button id="blihat">Lihat token</button>
   <input id="bchat" placeholder="Chat ID" aria-label="Chat ID">
+  <input id="bgrup" placeholder="ID grup (contoh -1001234567890)" aria-label="ID grup">
   <input id="badmin" placeholder="ID admin (pisah koma)" aria-label="ID admin">
   <button id="bsimpan" class="pri">Simpan bot</button>
   <button id="btes">Tes bot</button>
@@ -386,7 +387,7 @@ $('send').onclick=async()=>{
   catch(x){alert(x.message)}
   $('send').disabled=false;
 };
-const isiBot=()=>({bot:$('btoken').value.trim(),chat:$('bchat').value.trim(),admin:$('badmin').value.trim()});
+const isiBot=()=>({bot:$('btoken').value.trim(),chat:$('bchat').value.trim(),admin:$('badmin').value.trim(),grup:$('bgrup').value.trim()});
 async function aksiBot(f){
   $('binfo').textContent='Memproses...'; $('bsimpan').disabled=$('btes').disabled=true;
   try{$('binfo').textContent=await f()}catch(x){$('binfo').textContent=x.message}
@@ -394,7 +395,7 @@ async function aksiBot(f){
 }
 const muatBot=()=>aksiBot(async()=>{
   const j=await api('/bot',{});
-  $('btoken').value=j.bot;$('bchat').value=j.chat;$('badmin').value=j.admin;return '';
+  $('btoken').value=j.bot;$('bchat').value=j.chat;$('badmin').value=j.admin;$('bgrup').value=j.grup;return '';
 });
 $('bsimpan').onclick=()=>aksiBot(async()=>(await api('/bot/simpan',isiBot())).status);
 $('btes').onclick=()=>aksiBot(async()=>(await api('/bot/tes',isiBot())).status);

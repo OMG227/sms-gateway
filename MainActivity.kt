@@ -171,9 +171,10 @@ class MainActivity : Activity() {
             mata.text = if (lihatBot) "Tutup token bot" else "Lihat token bot"
         }
         val chat = isian("Chat ID", p.getString("chat", "") ?: "")
+        val grup = isian("ID grup (contoh -1001234567890)", p.getString("grup", "") ?: "")
         val admin = isian("ID admin (pisah koma, kosong = semua)", p.getString("admin", "") ?: "")
         tombol("Simpan bot") {
-            Bot.save(this, bot.text.toString(), chat.text.toString(), admin.text.toString())
+            Bot.save(this, bot.text.toString(), chat.text.toString(), admin.text.toString(), grup.text.toString())
             say("Bot disimpan. Kirim /menu di Telegram")
         }
         tombol("Tes bot") {

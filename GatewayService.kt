@@ -232,7 +232,7 @@ class GatewayService : Service() {
                 "/crashlog/hapus" -> { Crash.hapus(this); res.put("status", "terhapus") }
                 "/bot" -> Bot.config(this).let { b -> b.keys().forEach { k -> res.put(k, b.get(k)) } }
                 "/bot/simpan" -> {
-                    Bot.save(this, q["bot"] ?: "", q["chat"] ?: "", q["admin"] ?: "")
+                    Bot.save(this, q["bot"] ?: "", q["chat"] ?: "", q["admin"] ?: "", q["grup"] ?: "")
                     res.put("status", "Tersimpan. Tunggu sampai 1 menit, lalu kirim /menu")
                 }
                 "/bot/tes" -> res.put("status", Bot.test(q["bot"] ?: "", q["chat"] ?: ""))
@@ -251,14 +251,16 @@ class GatewayService : Service() {
 object Bot {
     private fun prefs(c: Context) = c.getSharedPreferences("gw", Context.MODE_PRIVATE)
     // offset hanya direset kalau token bot diganti, supaya perintah lama tidak diproses ulang
-    fun save(c: Context, token: String, chat: String, admin: String) {
+    fun save(c: Context, token: String, chat: String, admin: String, grup: String) {
+        val g = grup.trim()
+        require(g.isEmpty() || Regex("^-?\\d{5,}$").matches(g)) { "ID grup harus angka, contoh -1001234567890" }
         val e = prefs(c).edit()
         if (token.trim() != token(c)) e.remove("offset")
-        e.putString("bot", token.trim()).putString("chat", chat.trim()).putString("admin", admin.trim()).apply()
+        e.putString("bot", token.trim()).putString("chat", chat.trim()).putString("admin", admin.trim()).putString("grup", g).apply()
     }
 
     fun config(c: Context): JSONObject = JSONObject().put("bot", token(c)).put("chat", chat(c))
-        .put("admin", prefs(c).getString("admin", "") ?: "")
+        .put("admin", prefs(c).getString("admin", "") ?: "").put("grup", grup(c))
 
     private val otpKata = Regex("otp|kode|code|verifikasi|verification|pin\\b|passcode|security code|akses masuk|login code|cvv", RegexOption.IGNORE_CASE)
     private val otpAngka = Regex("\\b(\\d{3}[- ]\\d{3}|\\d{4,8}|[A-Z0-9]{5,8})\\b")
@@ -422,7 +424,7 @@ object Bot {
             baris(tombol("🔍 Cari SMS", "cari"), tombol("📊 Laporan", "laporan")),
             baris(tombol("✉️ Kirim satuan", "satu"), tombol("📨 Kirim bulk", "bulk")),
             baris(tombol(live, "live"), tombol("📄 Export CSV", "export")),
-            baris(tombol("🔐 OTP Filter", "otp")),
+            baris(tombol("🔐 OTP Filter", "otp"), tombol("📢 Pesan ke grup", "pesangrup")),
             baris(tombol("ℹ️ Status", "status"), tombol("⚙️ Pengaturan", "seting"))))
     }
 
@@ -458,15 +460,16 @@ object Bot {
         return if (b.isEmpty()) null else keyboard(JSONArray(b.toList()))
     }
 
+    // >100 layanan; cocok sebagai kata utuh di nomor+isi SMS, urutan = prioritas kalau ada yang nyangkut dobel
+    private val DAFTAR_LAYANAN = listOf("WhatsApp", "Telegram", "Google", "Facebook", "Instagram", "TikTok", "Shopee", "Gojek", "GoPay", "DANA", "OVO", "Grab", "Maxim", "Tokopedia", "Lazada", "BCA", "Mandiri", "BRI", "BNI", "CIMB Niaga", "CIMB", "Danamon", "Permata", "BTN", "BTPN", "Jenius", "Panin", "OCBC", "Maybank", "UOB", "HSBC", "DBS", "Bank Jago", "SeaBank", "Blu", "Bank Neo", "Allo Bank", "Hibank", "Superbank", "Bank Saqu", "Bank Sinarmas", "Mega", "Bukopin", "Commonwealth", "BSI", "Muamalat", "Citibank", "Standard Chartered", "LinkAja", "ShopeePay", "Flip", "Paypal", "Visa", "Mastercard", "Jenius Pay", "i.saku", "Sakuku", "Doku", "Midtrans", "Xendit", "QRIS", "Virtual Account", "Blibli", "Bukalapak", "JD.ID", "Zalora", "Amazon", "Alibaba", "AliExpress", "Temu", "InDrive", "JNE", "J&T", "SiCepat", "AnterAja", "Ninja Xpress", "Pos Indonesia", "Lion Parcel", "Telkomsel", "Indosat", "XL", "Axis", "Tri", "Smartfren", "by.U", "IndiHome", "MyTelkomsel", "X.com", "Twitter", "Snapchat", "LinkedIn", "Pinterest", "Discord", "Line", "WeChat", "Signal", "Viber", "Threads", "YouTube", "Zoom", "Microsoft Teams", "Skype", "Microsoft", "Apple", "Yahoo", "Netflix", "Spotify", "Disney+", "Vidio", "iQiyi", "WeTV", "Steam", "PlayStation", "Xbox", "Mobile Legends", "Free Fire", "PUBG", "Garena", "Epic Games", "Pajak", "BPJS", "Dukcapil", "PLN", "PDAM", "KAI", "Garuda Indonesia", "Traveloka", "Tiket.com", "Agoda", "Booking.com", "Airbnb", "Kredivo", "Akulaku", "Home Credit", "Adakami", "Pegadaian", "Investree", "Modalku", "Pintu", "Indodax", "Binance", "Tokocrypto")
+
     private fun layanan(m: Map<String, Any>): String {
         val x = "${m["from"]} ${m["text"]}"
-        return listOf("WhatsApp", "Telegram", "Google", "Facebook", "Instagram", "TikTok", "Shopee", "Gojek", "GoPay", "DANA", "OVO", "Grab", "Maxim", "Tokopedia", "Lazada")
+        return DAFTAR_LAYANAN
             .firstOrNull { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(x) } ?: m["from"] as String
     }
 
-    private val ikonApp = mapOf("WhatsApp" to "🟢", "Telegram" to "✈️", "Google" to "🔍", "Facebook" to "📘", "Instagram" to "📸",
-        "TikTok" to "🎵", "Shopee" to "🛍", "Gojek" to "🛵", "GoPay" to "👛", "DANA" to "💙", "OVO" to "💜", "Grab" to "🚕",
-        "Maxim" to "🚖", "Tokopedia" to "🦉", "Lazada" to "🛒")
+    private val ikonApp = mapOf("WhatsApp" to "🟢", "Telegram" to "✈️", "Google" to "🔍", "Facebook" to "📘", "Instagram" to "📸", "TikTok" to "🎵", "Shopee" to "🛍", "Gojek" to "🛵", "GoPay" to "👛", "DANA" to "💙", "OVO" to "💜", "Grab" to "🚕", "Maxim" to "🚖", "Tokopedia" to "🦉", "Lazada" to "🛒", "BCA" to "🏦", "Mandiri" to "🏦", "BRI" to "🏦", "BNI" to "🏦", "CIMB Niaga" to "🏦", "CIMB" to "🏦", "Danamon" to "🏦", "Permata" to "🏦", "BTN" to "🏦", "BTPN" to "🏦", "Jenius" to "🏦", "Panin" to "🏦", "OCBC" to "🏦", "Maybank" to "🏦", "UOB" to "🏦", "HSBC" to "🏦", "DBS" to "🏦", "Bank Jago" to "🏦", "SeaBank" to "🏦", "Blu" to "🏦", "Bank Neo" to "🏦", "Allo Bank" to "🏦", "Hibank" to "🏦", "Superbank" to "🏦", "Bank Saqu" to "🏦", "Bank Sinarmas" to "🏦", "Mega" to "🏦", "Bukopin" to "🏦", "Commonwealth" to "🏦", "BSI" to "🏦", "Muamalat" to "🏦", "Citibank" to "🏦", "Standard Chartered" to "🏦", "LinkAja" to "💗", "ShopeePay" to "🧡", "Flip" to "🔄", "Paypal" to "💳", "Visa" to "💳", "Mastercard" to "💳", "Jenius Pay" to "💙", "i.saku" to "👛", "Sakuku" to "👛", "Doku" to "💳", "Midtrans" to "💳", "Xendit" to "💳", "QRIS" to "🔳", "Virtual Account" to "🏧", "Blibli" to "🟦", "Bukalapak" to "🟢", "JD.ID" to "🟥", "Zalora" to "🛍", "Amazon" to "📦", "Alibaba" to "📦", "AliExpress" to "📦", "Temu" to "📦", "InDrive" to "🚗", "JNE" to "📦", "J&T" to "📦", "SiCepat" to "📦", "AnterAja" to "📦", "Ninja Xpress" to "📦", "Pos Indonesia" to "📮", "Lion Parcel" to "📦", "Telkomsel" to "📶", "Indosat" to "📶", "XL" to "📶", "Axis" to "📶", "Tri" to "📶", "Smartfren" to "📶", "by.U" to "📶", "IndiHome" to "🌐", "MyTelkomsel" to "📶", "X.com" to "✖️", "Twitter" to "🐦", "Snapchat" to "👻", "LinkedIn" to "💼", "Pinterest" to "📌", "Discord" to "🎮", "Line" to "💚", "WeChat" to "💬", "Signal" to "🔒", "Viber" to "💜", "Threads" to "🧵", "YouTube" to "▶️", "Zoom" to "📹", "Microsoft Teams" to "📹", "Skype" to "📞", "Microsoft" to "🪟", "Apple" to "🍎", "Yahoo" to "🟣", "Netflix" to "🎬", "Spotify" to "🎧", "Disney+" to "🏰", "Vidio" to "📺", "iQiyi" to "📺", "WeTV" to "📺", "Steam" to "🎮", "PlayStation" to "🎮", "Xbox" to "🎮", "Mobile Legends" to "🎮", "Free Fire" to "🎮", "PUBG" to "🎮", "Garena" to "🎮", "Epic Games" to "🎮", "Pajak" to "📄", "BPJS" to "🏥", "Dukcapil" to "🪪", "PLN" to "⚡", "PDAM" to "🚰", "KAI" to "🚆", "Garuda Indonesia" to "✈️", "Traveloka" to "🧳", "Tiket.com" to "🧳", "Agoda" to "🧳", "Booking.com" to "🧳", "Airbnb" to "🏠", "Kredivo" to "💳", "Akulaku" to "💳", "Home Credit" to "💳", "Adakami" to "💳", "Pegadaian" to "🏦", "Investree" to "💳", "Modalku" to "💳", "Pintu" to "₿", "Indodax" to "₿", "Binance" to "₿", "Tokocrypto" to "₿")
 
     private fun esc(x: String) = x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -591,6 +594,12 @@ object Bot {
         return true
     }
 
+    // copyMessage: teks, foto, video, file ikut terkirim tanpa label "diteruskan"
+    private fun salinKeGrup(c: Context, idPesan: Long): Boolean = try {
+        api(c, "copyMessage", JSONObject().put("chat_id", grup(c)).put("from_chat_id", chat(c)).put("message_id", idPesan))
+        true
+    } catch (_: Throwable) { false }
+
     private fun menuOtp(c: Context) {
         val aktif = prefs(c).getBoolean("otpfilter", false)
         tampil(c, "🔐 OTP FILTER\n━━━━━━━━━━━━━━\nStatus : ${if (aktif) "🟢 AKTIF" else "🔴 mati"}\n👥 ID grup : ${grup(c).ifEmpty { "belum diatur" }}\n🤖 Link bot : ${prefs(c).getString("link", "")?.ifEmpty { null } ?: "otomatis"}\n💬 Link grup : ${prefs(c).getString("linkgrup", "")?.ifEmpty { null } ?: "belum diatur"}\n📞 SIM 1 : ${nomorSim(c, 1).ifEmpty { "belum diatur" }}\n📞 SIM 2 : ${nomorSim(c, 2).ifEmpty { "belum diatur" }}\n\nKirim /id di grup untuk melihat ID-nya.", keyboard(
@@ -607,6 +616,7 @@ object Bot {
     private const val TANYA_NOMOR = "📞 Balas pesan ini: slot|nomor (contoh 1|628123456789)"
     private const val TANYA_SATU = "✉️ Balas pesan ini: nomor|isi pesan"
     private const val TANYA_BULK = "📨 Balas pesan ini: nomor1,nomor2|isi pesan (maks. 50)"
+    private const val TANYA_PESAN = "📢 Balas pesan ini: isi pesan untuk grup (teks, foto, video, atau file)"
     private const val TANYA_CARI = "🔍 Balas pesan ini: kata kunci yang dicari"
 
     private fun normNomor(n: String) = n.replace(Regex("[\\s-]"), "").replace(Regex("^\\+62"), "0")
@@ -727,6 +737,11 @@ object Bot {
                     tampil(c, "📄 File terkirim")
                 } catch (e: Throwable) { tampil(c, "Gagal export: ${e.message ?: e.javaClass.simpleName}") }
                 "cari" -> tampil(c, TANYA_CARI, tanya)
+                "pesangrup" -> tampil(c, when {
+                    !isAdmin(c, cb.getJSONObject("from").getLong("id")) -> "⛔ Hanya admin yang boleh mengirim ke grup."
+                    grup(c).isEmpty() -> "⚠️ Set ID grup dulu di menu OTP Filter."
+                    else -> TANYA_PESAN
+                }, if (isAdmin(c, cb.getJSONObject("from").getLong("id")) && grup(c).isNotEmpty()) tanya else kembali())
                 "laporan" -> laporanHarian(c, true)
                 "otp" -> menuOtp(c)
                 "otptoggle", "setgrup", "setlink", "setlinkgrup", "setnomor", "tesgrup" -> {
@@ -759,6 +774,15 @@ object Bot {
         val asal = msg.optJSONObject("reply_to_message")?.optString("text")
         val idPesan = msg.getLong("message_id")
         if (asal == TANYA_CARI) { hapus(c, idPesan); cari(c, text.trim()); return }
+        if (asal == TANYA_PESAN) {
+            if (!isAdmin(c, msg.optJSONObject("from")?.optLong("id") ?: -1L)) { hapus(c, idPesan); tampil(c, "⛔ Hanya admin yang boleh mengirim ke grup."); return }
+            // disalin dulu, baru dihapus: pesan yang sudah dihapus tidak bisa disalin
+            val ok = salinKeGrup(c, idPesan)
+            // kalau chat bot = grup itu sendiri, atau gagal, pesan asli jangan dihapus
+            if (ok && chat(c) != grup(c)) hapus(c, idPesan) else hapus(c)
+            tampil(c, if (ok) "✅ Pesan terkirim ke grup" else "❌ Gagal. Cek ID grup, pastikan bot sudah masuk grup dan boleh mengirim pesan.")
+            return
+        }
         if (asal == TANYA_GRUP || asal == TANYA_LINK || asal == TANYA_LINKGRUP || asal == TANYA_NOMOR) {
             hapus(c, idPesan)
             if (!isAdmin(c, msg.optJSONObject("from")?.optLong("id") ?: -1L)) { tampil(c, "⛔ Hanya admin yang boleh mengubah OTP filter."); return }
