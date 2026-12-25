@@ -105,22 +105,26 @@ class GatewayService : Service() {
         // pastikan watchdog tetap terjadwal, juga kalau service ini dinyalakan ulang
         // oleh sistem sendiri (START_STICKY) bukan lewat tombol di aplikasi
         GatewayReceiver.schedule(applicationContext)
-        if (batReceiver == null) {
-            batReceiver = object : android.content.BroadcastReceiver() {
-                override fun onReceive(ctx: Context, i: Intent) {
-                    when (i.action) {
-                        Intent.ACTION_BATTERY_LOW -> Bot.peringatan(ctx, "Baterai HP lemah, segera isi daya.")
-                        Intent.ACTION_POWER_DISCONNECTED -> Bot.peringatan(ctx, "Charger dicabut dari HP.")
+        try {
+            if (batReceiver == null) {
+                batReceiver = object : android.content.BroadcastReceiver() {
+                    override fun onReceive(ctx: Context, i: Intent) {
+                        when (i.action) {
+                            Intent.ACTION_BATTERY_LOW -> Bot.peringatan(ctx, "Baterai HP lemah, segera isi daya.")
+                            Intent.ACTION_POWER_DISCONNECTED -> Bot.peringatan(ctx, "Charger dicabut dari HP.")
+                        }
                     }
                 }
+                registerReceiver(batReceiver, android.content.IntentFilter().apply {
+                    addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_POWER_DISCONNECTED)
+                })
             }
-            registerReceiver(batReceiver, android.content.IntentFilter().apply {
-                addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_POWER_DISCONNECTED)
-            })
-        }
+        } catch (_: Throwable) {}
         if (server == null) {
-            Bot.start(applicationContext)
             try {
+                // dulu Bot.start() ada DI LUAR try ini: kalau bikin 4 thread sekaligus gagal
+                // (umum di HP RAM kecil -> OutOfMemoryError), aplikasi langsung crash saat server dinyalakan.
+                Bot.start(applicationContext)
                 val s = ServerSocket(8080, 10, InetAddress.getByName("0.0.0.0"))
                 server = s
                 thread {
@@ -224,7 +228,11 @@ object Bot {
 
     fun stop() { gen++ }
 
-    fun start(c: Context) {
+    fun start(c: Context) { try { startInner(c) } catch (_: Throwable) {} }
+
+    // kalau salah satu thread() di bawah gagal dibuat (mis. OutOfMemoryError di HP RAM kecil),
+    // sisa fungsi ini tidak ikut gagal berantai berkat try/catch di start() di atas
+    private fun startInner(c: Context) {
         val g = ++gen
         // perintah dan tombol
         thread {
